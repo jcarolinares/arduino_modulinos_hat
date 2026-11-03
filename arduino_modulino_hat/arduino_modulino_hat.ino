@@ -1,5 +1,5 @@
 /**
- * Modulino LED Matrix + Sensors + EEPROM Counter + Maker Faire Robot + Buzzer
+ * Modulino LED Matrix + Sensors + EEPROM Counter + JUNCTION 2026 + Buzzer
  */
 #include "ArduinoGraphics.h"
 #include <Arduino_Modulino.h>
@@ -21,7 +21,6 @@ unsigned long lastHeatwaveTime = 0;
 unsigned long lastThermoTime = 0;
 unsigned long lastRtcCheckTime = 0;
 
-int currentScrollFrame = 0;
 int scrollSpeed = 70; 
 
 // --- BUTTON STATE TRACKING ---
@@ -31,11 +30,7 @@ bool btnAHandledLong = false;
 unsigned long btnCPressStart = 0;
 bool btnCHandledLong = false;
 
-// --- MAKER FAIRE MODE (Button B) STATE ---
-bool showingMakerRobot = false;
-unsigned long makerRobotStartTime = 0;
-
-// --- JUNCTION 26 MODE (Button B, second press) STATE ---
+// --- JUNCTION 2026 MODE (Button B) STATE ---
 int junctionScrollCol = 0;
 
 // --- VISITOR COUNTER (Button C) ---
@@ -59,16 +54,6 @@ constexpr unsigned long VIBRO_OFF_MS = 300;
 // --- FORCE STRUCT DEFINITIONS TO THE TOP ---
 struct MatrixFrame {
     uint32_t data[4];
-};
-
-// --- ANIMATION GENERATOR CONFIGURATIONS ---
-constexpr int SCROLL_LEN = 22; 
-constexpr char SCROLL_STR[] = "   MAKER FAIRE 2026   ";
-constexpr int TOTAL_COLS = 12 + (SCROLL_LEN * 6) + 12; 
-constexpr int TOTAL_FRAMES = TOTAL_COLS - 11; 
-
-struct ScrollAnimation {
-    uint32_t frames[TOTAL_FRAMES][4];
 };
 
 // Map ALL uppercase letters (A-Z) and numbers (0-9)
@@ -117,31 +102,8 @@ constexpr uint8_t getCharCol(char c, int col) {
     }
 }
 
-constexpr uint8_t getScrollColumn(int colIndex) {
-    if (colIndex < 12) return 0x00; 
-    int textCol = colIndex - 12;
-    int charIndex = textCol / 6;
-    if (charIndex >= SCROLL_LEN) return 0x00; 
-    return getCharCol(SCROLL_STR[charIndex], textCol % 6);
-}
-
-constexpr ScrollAnimation generateScroll() {
-    ScrollAnimation anim = {};
-    for (int f = 0; f < TOTAL_FRAMES; f++) {
-        uint8_t c[12] = {0};
-        for (int i = 0; i < 12; i++) { c[i] = getScrollColumn(f + i); }
-        anim.frames[f][0] = ((uint32_t)c[0] << 24) | ((uint32_t)c[1] << 16) | ((uint32_t)c[2] << 8) | c[3];
-        anim.frames[f][1] = ((uint32_t)c[4] << 24) | ((uint32_t)c[5] << 16) | ((uint32_t)c[6] << 8) | c[7];
-        anim.frames[f][2] = ((uint32_t)c[8] << 24) | ((uint32_t)c[9] << 16) | ((uint32_t)c[10] << 8) | c[11];
-        anim.frames[f][3] = 60; 
-    }
-    return anim;
-}
-
-constexpr ScrollAnimation ANIM_MAKER = generateScroll();
-
-// --- JUNCTION 26 WIDE SCROLL (spans the 3 matrices = 36 columns) ---
-constexpr char JUNCTION_STR[] = "JUNCTION 26";
+// --- JUNCTION 2026 WIDE SCROLL (spans the 3 matrices = 36 columns) ---
+constexpr char JUNCTION_STR[] = "JUNCTION 2026";
 constexpr int JUNCTION_LEN = sizeof(JUNCTION_STR) - 1;
 constexpr int WIDE_COLS = 36;
 constexpr int JUNCTION_TOTAL_COLS = WIDE_COLS + (JUNCTION_LEN * 6) + WIDE_COLS;
@@ -154,30 +116,6 @@ constexpr uint8_t getJunctionColumn(int colIndex) {
     if (charIndex >= JUNCTION_LEN) return 0x00;
     return getCharCol(JUNCTION_STR[charIndex], textCol % 6);
 }
-
-// --- MAKER FAIRE ROBOT FRAME GENERATOR ---
-constexpr MatrixFrame makeRobotFrame() {
-    uint8_t cols[12] = {0}; 
-    cols[0] = 0x00; 
-    cols[1] = 0x18; 
-    cols[2] = 0xDC; 
-    cols[3] = 0xC6; 
-    cols[4] = 0xFF; 
-    cols[5] = 0x2D; 
-    cols[6] = 0x2D; 
-    cols[7] = 0xFF; 
-    cols[8] = 0xC6; 
-    cols[9] = 0xDC; 
-    cols[10] = 0x18; 
-    cols[11] = 0x00;
-    
-    MatrixFrame frame = {0, 0, 0, 66}; 
-    frame.data[0] = ((uint32_t)cols[0] << 24) | ((uint32_t)cols[1] << 16) | ((uint32_t)cols[2] << 8) | (uint32_t)cols[3];
-    frame.data[1] = ((uint32_t)cols[4] << 24) | ((uint32_t)cols[5] << 16) | ((uint32_t)cols[6] << 8) | (uint32_t)cols[7];
-    frame.data[2] = ((uint32_t)cols[8] << 24) | ((uint32_t)cols[9] << 16) | ((uint32_t)cols[10] << 8) | (uint32_t)cols[11];
-    return frame;
-}
-constexpr MatrixFrame FRAME_ROBOT = makeRobotFrame();
 
 // --- STATIC "GO" GENERATOR ---
 constexpr MatrixFrame makeGoFrame() {
@@ -271,7 +209,7 @@ ModulinoVibro vibro;
 ModulinoBuzzer buzzer;
 
 float celsius = 0;
-int matrix2_mode = 0; // 0 = Logo, 1 = Maker Faire, 2 = Counter, 3 = JUNCTION 26 (all matrices)
+int matrix2_mode = 0; // 0 = Logo, 2 = Counter, 3 = JUNCTION 2026 (all matrices)
 
 // Physical left-to-right order of the matrices for the wide scroll
 ModulinoLEDMatrix* const WIDE_PANELS[3] = { &matrix_1, &matrix_2, &matrix_3 };
@@ -404,23 +342,16 @@ void loop() {
     }
   }
 
-  // Button B (Maker Faire <-> JUNCTION 26 Mode) Edge Detection
+  // Button B (JUNCTION 2026 Mode) Edge Detection
   bool stateB = buttons.isPressed(1);
   if (stateB && !lastStateB) {
+    // Wide JUNCTION 2026 scroll across the 3 matrices
     pendingVibrations = 2;
-    if (matrix2_mode == 1) {
-      // Second press: wide JUNCTION 26 scroll across the 3 matrices
-      matrix2_mode = 3;
-      junctionScrollCol = 0;
-      matrix_1.clear();
-      matrix_2.clear();
-      matrix_3.clear();
-    } else {
-      if (matrix2_mode == 3) lastThermoTime = 0; // Restore temperature on matrix 1 right away
-      matrix2_mode = 1;
-      currentScrollFrame = 0;
-      showingMakerRobot = false;
-    }
+    matrix2_mode = 3;
+    junctionScrollCol = 0;
+    matrix_1.clear();
+    matrix_2.clear();
+    matrix_3.clear();
   }
   lastStateB = stateB;
 
@@ -540,28 +471,11 @@ void loop() {
   // --- NORMAL ANIMATION TIERS ---
   else {
     
-    // --- TIER 1: FAST TIMER (Text & Robot Alternator) ---
+    // --- TIER 1: FAST TIMER (JUNCTION 2026 Wide Scroll) ---
     if (millis() - lastScrollTime >= scrollSpeed) {
       lastScrollTime = millis();
 
-      if (matrix2_mode == 1) {
-        if (showingMakerRobot) {
-          matrix_2.setFrame(FRAME_ROBOT.data);
-          
-          if (millis() - makerRobotStartTime >= 10000) { 
-            showingMakerRobot = false; 
-          }
-        } else {
-          matrix_2.setFrame(ANIM_MAKER.frames[currentScrollFrame]);
-          currentScrollFrame += 2; 
-          
-          if (currentScrollFrame >= TOTAL_FRAMES) { 
-            currentScrollFrame = 0; 
-            showingMakerRobot = true;
-            makerRobotStartTime = millis();
-          }
-        }
-      } else if (matrix2_mode == 3) {
+      if (matrix2_mode == 3) {
         showJunctionFrame(junctionScrollCol);
         junctionScrollCol++;
         if (junctionScrollCol >= JUNCTION_TOTAL_FRAMES) junctionScrollCol = 0;
