@@ -35,6 +35,9 @@ bool btnCHandledLong = false;
 bool showingMakerRobot = false;
 unsigned long makerRobotStartTime = 0;
 
+// --- JUNCTION 26 MODE (Button B, second press) STATE ---
+int junctionScrollCol = 0;
+
 // --- VISITOR COUNTER (Button C) ---
 uint16_t visitorCounter = 0;
 
@@ -136,6 +139,21 @@ constexpr ScrollAnimation generateScroll() {
 }
 
 constexpr ScrollAnimation ANIM_MAKER = generateScroll();
+
+// --- JUNCTION 26 WIDE SCROLL (spans the 3 matrices = 36 columns) ---
+constexpr char JUNCTION_STR[] = "JUNCTION 26";
+constexpr int JUNCTION_LEN = sizeof(JUNCTION_STR) - 1;
+constexpr int WIDE_COLS = 36;
+constexpr int JUNCTION_TOTAL_COLS = WIDE_COLS + (JUNCTION_LEN * 6) + WIDE_COLS;
+constexpr int JUNCTION_TOTAL_FRAMES = JUNCTION_TOTAL_COLS - (WIDE_COLS - 1);
+
+constexpr uint8_t getJunctionColumn(int colIndex) {
+    if (colIndex < WIDE_COLS) return 0x00;
+    int textCol = colIndex - WIDE_COLS;
+    int charIndex = textCol / 6;
+    if (charIndex >= JUNCTION_LEN) return 0x00;
+    return getCharCol(JUNCTION_STR[charIndex], textCol % 6);
+}
 
 // --- MAKER FAIRE ROBOT FRAME GENERATOR ---
 constexpr MatrixFrame makeRobotFrame() {
@@ -253,7 +271,23 @@ ModulinoVibro vibro;
 ModulinoBuzzer buzzer;
 
 float celsius = 0;
-int matrix2_mode = 0; 
+int matrix2_mode = 0; // 0 = Logo, 1 = Maker Faire, 2 = Counter, 3 = JUNCTION 26 (all matrices)
+
+// Physical left-to-right order of the matrices for the wide scroll
+ModulinoLEDMatrix* const WIDE_PANELS[3] = { &matrix_1, &matrix_2, &matrix_3 };
+
+void showJunctionFrame(int offset) {
+  for (int p = 0; p < 3; p++) {
+    uint8_t c[12] = {0};
+    for (int i = 0; i < 12; i++) { c[i] = getJunctionColumn(offset + p * 12 + i); }
+    uint32_t frame[4];
+    frame[0] = ((uint32_t)c[0] << 24) | ((uint32_t)c[1] << 16) | ((uint32_t)c[2] << 8) | c[3];
+    frame[1] = ((uint32_t)c[4] << 24) | ((uint32_t)c[5] << 16) | ((uint32_t)c[6] << 8) | c[7];
+    frame[2] = ((uint32_t)c[8] << 24) | ((uint32_t)c[9] << 16) | ((uint32_t)c[10] << 8) | c[11];
+    frame[3] = 66;
+    WIDE_PANELS[p]->setFrame(frame);
+  }
+}
 
 void updateVibration() {
   if (pendingVibrations <= 0 && !vibroState) return;
@@ -360,8 +394,9 @@ void loop() {
       unsigned long holdTime = millis() - btnAPressStart;
       
       // Short click (Go to Logo Mode)
-      if (!btnAHandledLong && holdTime > 50) { 
+      if (!btnAHandledLong && holdTime > 50) {
         pendingVibrations = 1;
+        if (matrix2_mode == 3) lastThermoTime = 0; // Restore temperature on matrix 1 right away
         matrix2_mode = 0;
         matrix_2.setFrame(LEDMATRIX_ARDUINO_LOOP);
       }
@@ -369,13 +404,23 @@ void loop() {
     }
   }
 
-  // Button B (Maker Faire Mode) Edge Detection
+  // Button B (Maker Faire <-> JUNCTION 26 Mode) Edge Detection
   bool stateB = buttons.isPressed(1);
   if (stateB && !lastStateB) {
     pendingVibrations = 2;
-    matrix2_mode = 1;
-    currentScrollFrame = 0; 
-    showingMakerRobot = false;
+    if (matrix2_mode == 1) {
+      // Second press: wide JUNCTION 26 scroll across the 3 matrices
+      matrix2_mode = 3;
+      junctionScrollCol = 0;
+      matrix_1.clear();
+      matrix_2.clear();
+      matrix_3.clear();
+    } else {
+      if (matrix2_mode == 3) lastThermoTime = 0; // Restore temperature on matrix 1 right away
+      matrix2_mode = 1;
+      currentScrollFrame = 0;
+      showingMakerRobot = false;
+    }
   }
   lastStateB = stateB;
 
@@ -411,9 +456,10 @@ void loop() {
       // Short click (Increment Counter)
       if (!btnCHandledLong && holdTime > 50) { 
         visitorCounter++;
-        EEPROM.put(0, visitorCounter); 
-        
-        matrix2_mode = 2; 
+        EEPROM.put(0, visitorCounter);
+
+        if (matrix2_mode == 3) lastThermoTime = 0; // Restore temperature on matrix 1 right away
+        matrix2_mode = 2;
         matrix_2.setFrame(generateCounterFrame(visitorCounter).data);
         
         buzzer.tone(2000, 100); 
@@ -512,14 +558,18 @@ void loop() {
           if (currentScrollFrame >= TOTAL_FRAMES) { 
             currentScrollFrame = 0; 
             showingMakerRobot = true;
-            makerRobotStartTime = millis(); 
+            makerRobotStartTime = millis();
           }
         }
-      } 
+      } else if (matrix2_mode == 3) {
+        showJunctionFrame(junctionScrollCol);
+        junctionScrollCol++;
+        if (junctionScrollCol >= JUNCTION_TOTAL_FRAMES) junctionScrollCol = 0;
+      }
     }
 
     // --- TIER 2: MEDIUM TIMER (IR Sensor & Heatwave) ---
-    if (millis() - lastHeatwaveTime >= 40) {
+    if (matrix2_mode != 3 && millis() - lastHeatwaveTime >= 40) {
       lastHeatwaveTime = millis(); 
       light.update();
       int ir = light.getIR();
@@ -549,7 +599,7 @@ void loop() {
   if (millis() - lastThermoTime >= 2000) {
     lastThermoTime = millis(); 
     celsius = thermo.getTemperature();
-    if (!isCountdownActive && !isGoBlinkingActive) {
+    if (!isCountdownActive && !isGoBlinkingActive && matrix2_mode != 3) {
       int tempIdx = int(celsius);
       if (tempIdx >= 0 && tempIdx <= 50) {
         matrix_1.setFrame(NUMBERS_0_TO_50[tempIdx]);
