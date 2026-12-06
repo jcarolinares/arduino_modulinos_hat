@@ -1,5 +1,5 @@
 /**
- * Modulino LED Matrix + Sensors + EEPROM Counter + JUNCTION 2026 + Buzzer
+ * Modulino LED Matrix + Sensors + Partner Logos + Winter Bootcamp 2026 + Buzzer
  */
 #include "ArduinoGraphics.h"
 #include <Arduino_Modulino.h>
@@ -7,7 +7,6 @@
 #include "LEDMatrixGallery.h"
 #include "matrix_collection.h"
 #include <math.h>
-#include <EEPROM.h>
 
 // Built-in RTC Library for Arduino Renesas (Nano R4 / UNO R4)
 #include "RTC.h"
@@ -25,16 +24,11 @@ int scrollSpeed = 70;
 
 // --- BUTTON STATE TRACKING ---
 bool lastStateB = false;
-unsigned long btnAPressStart = 0;
-bool btnAHandledLong = false;
-unsigned long btnCPressStart = 0;
-bool btnCHandledLong = false;
+bool lastStateA = false;
+bool lastStateC = false;
 
-// --- JUNCTION 2026 MODE (Button B) STATE ---
+// --- Winter Bootcamp 2026 MODE (Button B) STATE ---
 int junctionScrollCol = 0;
-
-// --- VISITOR COUNTER (Button C) ---
-uint16_t visitorCounter = 0;
 
 // --- COUNTDOWN & BLINKING STATE (Kept available for custom triggers) ---
 bool isCountdownActive = false;
@@ -98,12 +92,13 @@ constexpr uint8_t getCharCol(char c, int col) {
         case 'X': { uint8_t f[] = {0xE3, 0x14, 0x08, 0x14, 0xE3}; return f[col]; }
         case 'Y': { uint8_t f[] = {0x03, 0x0C, 0xF0, 0x0C, 0x03}; return f[col]; }
         case 'Z': { uint8_t f[] = {0xC1, 0xA1, 0x91, 0x89, 0x87}; return f[col]; }
+        case ':': { uint8_t f[] = {0x00, 0x00, 0x66, 0x00, 0x00}; return f[col]; }
         case ' ': default: return 0x00;
     }
 }
 
-// --- JUNCTION 2026 WIDE SCROLL (spans the 3 matrices = 36 columns) ---
-constexpr char JUNCTION_STR[] = "JUNCTION 2026";
+// --- WINTER BOOTCAMP WIDE SCROLL (spans the 3 matrices = 36 columns) ---
+constexpr char JUNCTION_STR[] = "WINTER BOOTCAMP 2026: PHYSICAL EDGE AI";
 constexpr int JUNCTION_LEN = sizeof(JUNCTION_STR) - 1;
 constexpr int WIDE_COLS = 36;
 constexpr int JUNCTION_TOTAL_COLS = WIDE_COLS + (JUNCTION_LEN * 6) + WIDE_COLS;
@@ -131,38 +126,40 @@ constexpr MatrixFrame makeGoFrame() {
 }
 constexpr MatrixFrame FRAME_GO = makeGoFrame();
 
-// --- 3x5 COMPACT COUNTER FONT (0-999 Capacity) ---
-constexpr uint8_t FONT_3x5[10][3] = {
-    { 0x7C, 0x44, 0x7C }, // 0
-    { 0x00, 0x7C, 0x00 }, // 1
-    { 0x74, 0x54, 0x5C }, // 2 (Fixed)
-    { 0x54, 0x54, 0x7C }, // 3
-    { 0x1C, 0x10, 0x7C }, // 4
-    { 0x5C, 0x54, 0x74 }, // 5 (Fixed)
-    { 0x7C, 0x54, 0x74 }, // 6 (Fixed)
-    { 0x04, 0x04, 0x7C }, // 7
-    { 0x7C, 0x54, 0x7C }, // 8
-    { 0x5C, 0x54, 0x7C }  // 9
-};
-
-MatrixFrame generateCounterFrame(uint16_t count) {
-    uint8_t cols[12] = {0};
-    if (count > 999) count = 999;
-    
-    int d1 = count / 100;
-    int d2 = (count / 10) % 10;
-    int d3 = count % 10;
-    
-    if (count >= 100) { cols[1] = FONT_3x5[d1][0]; cols[2] = FONT_3x5[d1][1]; cols[3] = FONT_3x5[d1][2]; }
-    if (count >= 10) { cols[5] = FONT_3x5[d2][0]; cols[6] = FONT_3x5[d2][1]; cols[7] = FONT_3x5[d2][2]; }
-    cols[9] = FONT_3x5[d3][0]; cols[10] = FONT_3x5[d3][1]; cols[11] = FONT_3x5[d3][2];
-    
+// --- PARTNER LOGOS (Button C) ---
+// Each byte is one column (left to right), bit 0 = top row.
+constexpr MatrixFrame makeColsFrame(const uint8_t (&cols)[12]) {
     MatrixFrame frame = {0, 0, 0, 66};
     frame.data[0] = ((uint32_t)cols[0] << 24) | ((uint32_t)cols[1] << 16) | ((uint32_t)cols[2] << 8) | (uint32_t)cols[3];
     frame.data[1] = ((uint32_t)cols[4] << 24) | ((uint32_t)cols[5] << 16) | ((uint32_t)cols[6] << 8) | (uint32_t)cols[7];
     frame.data[2] = ((uint32_t)cols[8] << 24) | ((uint32_t)cols[9] << 16) | ((uint32_t)cols[10] << 8) | (uint32_t)cols[11];
     return frame;
 }
+
+// Qualcomm "Q": round ring with the tail out the bottom right
+//   ...XXXXXX...
+//   ..XX....XX..
+//   .XX......XX.
+//   .XX......XX.
+//   .XX...X..XX.
+//   ..XX...XXX..
+//   ...XXXXXXX..
+//   .........XX.
+constexpr uint8_t QUALCOMM_Q_COLS[12] = { 0x00, 0x1C, 0x3E, 0x63, 0x41, 0x41, 0x51, 0x61, 0x63, 0xFE, 0x9C, 0x00 };
+
+// FPT wordmark
+//   XXX.XXX.XXX.
+//   X...X.X..X..
+//   X...X.X..X..
+//   XXX.XXX..X..
+//   X...X....X..
+//   X...X....X..
+//   X...X....X..
+//   X...X....X..
+constexpr uint8_t FPT_COLS[12] = { 0xFF, 0x09, 0x09, 0x00, 0xFF, 0x09, 0x0F, 0x00, 0x01, 0xFF, 0x01, 0x00 };
+
+constexpr MatrixFrame FRAME_QUALCOMM = makeColsFrame(QUALCOMM_Q_COLS);
+constexpr MatrixFrame FRAME_FPT = makeColsFrame(FPT_COLS);
 
 // --- STANDARD TEMPERATURE FONT ---
 constexpr uint8_t FONT_5x8[10][5] = {
@@ -209,7 +206,7 @@ ModulinoVibro vibro;
 ModulinoBuzzer buzzer;
 
 float celsius = 0;
-int matrix2_mode = 0; // 0 = Logo, 2 = Counter, 3 = JUNCTION 2026 (all matrices)
+int matrix2_mode = 0; // 0 = Logo, 3 = Winter Bootcamp 2026 (all matrices), 4 = Partner logos (all matrices)
 
 // Physical left-to-right order of the matrices for the wide scroll
 ModulinoLEDMatrix* const WIDE_PANELS[3] = { &matrix_1, &matrix_2, &matrix_3 };
@@ -258,10 +255,6 @@ void setup() {
     RTC.setTime(startTime);
   }
 
-  // Recover counter from memory
-  EEPROM.get(0, visitorCounter);
-  if (visitorCounter == 0xFFFF) visitorCounter = 0; // Fresh board initialized
-
   thermo.begin();
   matrix_1.begin();
   matrix_2.begin();
@@ -300,52 +293,20 @@ void loop() {
   // --- BUTTON CONTROL LOGIC ---
   buttons.update();
 
-  // Button A (Logo / Decrement Counter) Hold & Edge Detection
+  // Button A (Arduino Logo) Edge Detection
   bool stateA = buttons.isPressed(0);
-  if (stateA) {
-    if (btnAPressStart == 0) {
-      btnAPressStart = millis(); 
-      btnAHandledLong = false;
-    }
-    
-    // 1-Second Long Press (Decrement Counter)
-    if (!btnAHandledLong && (millis() - btnAPressStart > 1000)) {
-      if (matrix2_mode == 2) { 
-        if (visitorCounter > 0) { 
-          visitorCounter--;
-          EEPROM.put(0, visitorCounter); 
-        }
-        
-        matrix_2.setFrame(generateCounterFrame(visitorCounter).data);
-        
-        buzzer.tone(500, 150); 
-        vibro.on(255);
-        vibroState = true;
-        lastVibroToggleTime = millis();
-        pendingVibrations = 0;
-      }
-      btnAHandledLong = true; 
-    }
-  } else {
-    // Button Released
-    if (btnAPressStart > 0) {
-      unsigned long holdTime = millis() - btnAPressStart;
-      
-      // Short click (Go to Logo Mode)
-      if (!btnAHandledLong && holdTime > 50) {
-        pendingVibrations = 1;
-        if (matrix2_mode == 3) lastThermoTime = 0; // Restore temperature on matrix 1 right away
-        matrix2_mode = 0;
-        matrix_2.setFrame(LEDMATRIX_ARDUINO_LOOP);
-      }
-      btnAPressStart = 0; 
-    }
+  if (stateA && !lastStateA) {
+    pendingVibrations = 1;
+    if (matrix2_mode >= 3) { lastThermoTime = 0; matrix_1.clear(); } // Restore temperature on matrix 1 right away
+    matrix2_mode = 0;
+    matrix_2.setFrame(LEDMATRIX_ARDUINO_LOOP);
   }
+  lastStateA = stateA;
 
-  // Button B (JUNCTION 2026 Mode) Edge Detection
+  // Button B (Winter Bootcamp 2026 Mode) Edge Detection
   bool stateB = buttons.isPressed(1);
   if (stateB && !lastStateB) {
-    // Wide JUNCTION 2026 scroll across the 3 matrices
+    // Wide Winter Bootcamp 2026 scroll across the 3 matrices
     pendingVibrations = 2;
     matrix2_mode = 3;
     junctionScrollCol = 0;
@@ -355,50 +316,18 @@ void loop() {
   }
   lastStateB = stateB;
 
-  // Button C (Visitor Counter / EEPROM Manager) Hold & Edge Detection
+  // Button C (Partner Logos) Edge Detection
   bool stateC = buttons.isPressed(2);
-  if (stateC) {
-    if (btnCPressStart == 0) {
-      btnCPressStart = millis(); 
-      btnCHandledLong = false;
-    }
-    
-    // 8-Second Long Press (Reset Memory)
-    if (!btnCHandledLong && (millis() - btnCPressStart > 8000)) {
-      visitorCounter = 0;
-      EEPROM.put(0, visitorCounter); 
-      
-      buzzer.tone(150, 1000); 
-      vibro.on(255);
-      vibroState = true;
-      lastVibroToggleTime = millis();
-      pendingVibrations = 0;
-
-      if (matrix2_mode == 2) {
-        matrix_2.setFrame(generateCounterFrame(visitorCounter).data);
-      }
-      btnCHandledLong = true; 
-    }
-  } else {
-    // Button Released
-    if (btnCPressStart > 0) {
-      unsigned long holdTime = millis() - btnCPressStart;
-      
-      // Short click (Increment Counter)
-      if (!btnCHandledLong && holdTime > 50) { 
-        visitorCounter++;
-        EEPROM.put(0, visitorCounter);
-
-        if (matrix2_mode == 3) lastThermoTime = 0; // Restore temperature on matrix 1 right away
-        matrix2_mode = 2;
-        matrix_2.setFrame(generateCounterFrame(visitorCounter).data);
-        
-        buzzer.tone(2000, 100); 
-        pendingVibrations = 1;
-      }
-      btnCPressStart = 0; 
-    }
+  if (stateC && !lastStateC) {
+    // Qualcomm Q | Arduino logo | FPT
+    pendingVibrations = 1;
+    matrix2_mode = 4;
+    matrix_1.setFrame(FRAME_QUALCOMM.data);
+    matrix_2.setFrame(LEDMATRIX_ARDUINO_LOOP);
+    matrix_3.clear();
+    matrix_3.setFrame(FRAME_FPT.data);
   }
+  lastStateC = stateC;
 
   // --- OVERRIDE TIER 1: GLOBAL COUNTDOWN (Available State Machine) ---
   if (isCountdownActive) {
@@ -471,7 +400,7 @@ void loop() {
   // --- NORMAL ANIMATION TIERS ---
   else {
     
-    // --- TIER 1: FAST TIMER (JUNCTION 2026 Wide Scroll) ---
+    // --- TIER 1: FAST TIMER (Winter Bootcamp 2026 Wide Scroll) ---
     if (millis() - lastScrollTime >= scrollSpeed) {
       lastScrollTime = millis();
 
@@ -483,7 +412,7 @@ void loop() {
     }
 
     // --- TIER 2: MEDIUM TIMER (IR Sensor & Heatwave) ---
-    if (matrix2_mode != 3 && millis() - lastHeatwaveTime >= 40) {
+    if (matrix2_mode < 3 && millis() - lastHeatwaveTime >= 40) {
       lastHeatwaveTime = millis(); 
       light.update();
       int ir = light.getIR();
@@ -513,7 +442,7 @@ void loop() {
   if (millis() - lastThermoTime >= 2000) {
     lastThermoTime = millis(); 
     celsius = thermo.getTemperature();
-    if (!isCountdownActive && !isGoBlinkingActive && matrix2_mode != 3) {
+    if (!isCountdownActive && !isGoBlinkingActive && matrix2_mode < 3) {
       int tempIdx = int(celsius);
       if (tempIdx >= 0 && tempIdx <= 50) {
         matrix_1.setFrame(NUMBERS_0_TO_50[tempIdx]);
