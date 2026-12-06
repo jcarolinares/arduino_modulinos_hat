@@ -30,6 +30,12 @@ bool lastStateC = false;
 // --- Winter Bootcamp 2026 MODE (Button B) STATE ---
 int junctionScrollCol = 0;
 
+// --- PARTNER LOGOS MODE (Button C) STATE ---
+int logoRotation = 0;            // 0..2: how many matrices the ring has moved
+bool logoAnimActive = false;
+int logoAnimStep = 0;
+unsigned long logoLastSpinTime = 0;
+
 // --- COUNTDOWN & BLINKING STATE (Kept available for custom triggers) ---
 bool isCountdownActive = false;
 unsigned long countdownStartTime = 0;
@@ -128,14 +134,6 @@ constexpr MatrixFrame FRAME_GO = makeGoFrame();
 
 // --- PARTNER LOGOS (Button C) ---
 // Each byte is one column (left to right), bit 0 = top row.
-constexpr MatrixFrame makeColsFrame(const uint8_t (&cols)[12]) {
-    MatrixFrame frame = {0, 0, 0, 66};
-    frame.data[0] = ((uint32_t)cols[0] << 24) | ((uint32_t)cols[1] << 16) | ((uint32_t)cols[2] << 8) | (uint32_t)cols[3];
-    frame.data[1] = ((uint32_t)cols[4] << 24) | ((uint32_t)cols[5] << 16) | ((uint32_t)cols[6] << 8) | (uint32_t)cols[7];
-    frame.data[2] = ((uint32_t)cols[8] << 24) | ((uint32_t)cols[9] << 16) | ((uint32_t)cols[10] << 8) | (uint32_t)cols[11];
-    return frame;
-}
-
 // Qualcomm "Q": round ring with the tail out the bottom right
 //   ...XXXXXX...
 //   ..XX....XX..
@@ -158,8 +156,22 @@ constexpr uint8_t QUALCOMM_Q_COLS[12] = { 0x00, 0x1C, 0x3E, 0x63, 0x41, 0x41, 0x
 //   X...X....X..
 constexpr uint8_t FPT_COLS[12] = { 0xFF, 0x09, 0x09, 0x00, 0xFF, 0x09, 0x0F, 0x00, 0x01, 0xFF, 0x01, 0x00 };
 
-constexpr MatrixFrame FRAME_QUALCOMM = makeColsFrame(QUALCOMM_Q_COLS);
-constexpr MatrixFrame FRAME_FPT = makeColsFrame(FPT_COLS);
+// Arduino infinity logo (same bitmap as LEDMATRIX_ARDUINO_LOOP)
+constexpr uint8_t ARDUINO_COLS[12] = { 0x3C, 0x42, 0x42, 0x42, 0x24, 0x18, 0x18, 0x24, 0x42, 0x42, 0x42, 0x3C };
+
+constexpr const uint8_t* LOGO_RING[3] = { QUALCOMM_Q_COLS, ARDUINO_COLS, FPT_COLS };
+
+// Spin animation: a stream of logos (k = 0, 1, 2, ...) moving left one column per tick,
+// one empty matrix apart (24 columns from one logo to the next).
+//  - Start: logos 0..2 sit side by side and set off one at a time, each once the one
+//    ahead has opened a one-matrix gap, so they never move as a block.
+//  - Stop:  logos LOGO_SPIN_LAST..+2 park one at a time on matrices 1, 2, 3, which leaves
+//    the layout one matrix further on (LOGO_SPIN_LAST % 3 == 1).
+constexpr int LOGO_SPIN_SPACING = 24;
+constexpr int LOGO_SPIN_LAST = 7;                                     // ~3 laps before parking
+constexpr unsigned long LOGO_ANIM_INTERVAL_MS = 60000;                 // spin once a minute
+constexpr int LOGO_ANIM_STEPS = LOGO_SPIN_SPACING * LOGO_SPIN_LAST + 24; // tick when the last logo parks
+
 
 // --- STANDARD TEMPERATURE FONT ---
 constexpr uint8_t FONT_5x8[10][5] = {
@@ -219,6 +231,31 @@ void showJunctionFrame(int offset) {
     frame[0] = ((uint32_t)c[0] << 24) | ((uint32_t)c[1] << 16) | ((uint32_t)c[2] << 8) | c[3];
     frame[1] = ((uint32_t)c[4] << 24) | ((uint32_t)c[5] << 16) | ((uint32_t)c[6] << 8) | c[7];
     frame[2] = ((uint32_t)c[8] << 24) | ((uint32_t)c[9] << 16) | ((uint32_t)c[10] << 8) | c[11];
+    frame[3] = 66;
+    WIDE_PANELS[p]->setFrame(frame);
+  }
+}
+
+// Draws the spin animation at tick `t` (0 = logos at rest), for the current logoRotation
+void showLogoSpin(int t) {
+  uint8_t c[36] = {0};
+  for (int k = 0; k <= LOGO_SPIN_LAST + 2; k++) {
+    int x = LOGO_SPIN_SPACING * k - t;                                  // moving with the stream
+    if (k < 3) x = min(x, 12 * k);                                      // not started yet
+    if (k >= LOGO_SPIN_LAST) x = max(x, 12 * (k - LOGO_SPIN_LAST));     // already parked
+    if (x <= -12 || x >= 36) continue;
+    const uint8_t* logo = LOGO_RING[(logoRotation + k) % 3];
+    for (int i = 0; i < 12; i++) {
+      int col = x + i;
+      if (col >= 0 && col < 36) c[col] = logo[i];
+    }
+  }
+  for (int p = 0; p < 3; p++) {
+    const uint8_t* m = c + p * 12;
+    uint32_t frame[4];
+    frame[0] = ((uint32_t)m[0] << 24) | ((uint32_t)m[1] << 16) | ((uint32_t)m[2] << 8) | m[3];
+    frame[1] = ((uint32_t)m[4] << 24) | ((uint32_t)m[5] << 16) | ((uint32_t)m[6] << 8) | m[7];
+    frame[2] = ((uint32_t)m[8] << 24) | ((uint32_t)m[9] << 16) | ((uint32_t)m[10] << 8) | m[11];
     frame[3] = 66;
     WIDE_PANELS[p]->setFrame(frame);
   }
@@ -319,13 +356,13 @@ void loop() {
   // Button C (Partner Logos) Edge Detection
   bool stateC = buttons.isPressed(2);
   if (stateC && !lastStateC) {
-    // Qualcomm Q | Arduino logo | FPT
+    // Qualcomm Q | Arduino logo | FPT, spinning one matrix further every minute
     pendingVibrations = 1;
     matrix2_mode = 4;
-    matrix_1.setFrame(FRAME_QUALCOMM.data);
-    matrix_2.setFrame(LEDMATRIX_ARDUINO_LOOP);
-    matrix_3.clear();
-    matrix_3.setFrame(FRAME_FPT.data);
+    logoRotation = 0;
+    logoAnimActive = false;
+    logoLastSpinTime = millis();
+    showLogoSpin(0);
   }
   lastStateC = stateC;
 
@@ -408,6 +445,22 @@ void loop() {
         showJunctionFrame(junctionScrollCol);
         junctionScrollCol++;
         if (junctionScrollCol >= JUNCTION_TOTAL_FRAMES) junctionScrollCol = 0;
+      }
+
+      if (matrix2_mode == 4) {
+        if (!logoAnimActive && millis() - logoLastSpinTime >= LOGO_ANIM_INTERVAL_MS) {
+          logoAnimActive = true;
+          logoAnimStep = 0;
+        }
+        if (logoAnimActive) {
+          logoAnimStep++;
+          showLogoSpin(logoAnimStep);
+          if (logoAnimStep >= LOGO_ANIM_STEPS) {
+            logoAnimActive = false;
+            logoRotation = (logoRotation + 1) % 3;
+            logoLastSpinTime = millis();
+          }
+        }
       }
     }
 
