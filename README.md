@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="images/modulino_hat.webp" alt="Cartoon figure wearing the Arduino Modulino Hat" width="400">
+</p>
+
 # Arduino Modulino Hat: Maker Faire Shenzhen 2026
 
 A wearable hat built on an **Arduino Nano R4** and **Modulino** modules. Three LED matrices across the front show the temperature, a light wave, scrolling Chinese greetings, and Makey, the Maker Faire robot, who walks between the matrices and says hi.
