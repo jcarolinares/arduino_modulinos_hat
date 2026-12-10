@@ -1,5 +1,5 @@
 /**
- * Modulino LED Matrix + Sensors + Partner Logos + Winter Bootcamp 2026 + Buzzer
+ * Modulino LED Matrix + Sensors + Animated Makey + Maker Faire Shenzhen 2026 + Buzzer
  */
 #include "ArduinoGraphics.h"
 #include <Arduino_Modulino.h>
@@ -8,17 +8,10 @@
 #include "matrix_collection.h"
 #include <math.h>
 
-// Built-in RTC Library for Arduino Renesas (Nano R4 / UNO R4)
-#include "RTC.h"
-
-// --- RTC TRACKING ---
-int lastVibratedHour = -1; 
-
 // --- TASK SCHEDULING TIMERS ---
 unsigned long lastScrollTime = 0;
 unsigned long lastHeatwaveTime = 0;
 unsigned long lastThermoTime = 0;
-unsigned long lastRtcCheckTime = 0;
 
 int scrollSpeed = 70; 
 
@@ -27,14 +20,19 @@ bool lastStateB = false;
 bool lastStateA = false;
 bool lastStateC = false;
 
-// --- Winter Bootcamp 2026 MODE (Button B) STATE ---
+// --- GREETING SCROLL (Button B) STATE ---
 int junctionScrollCol = 0;
+int greetingMsg = 0;          // which message is scrolling (0 or 1), they alternate
 
-// --- PARTNER LOGOS MODE (Button C) STATE ---
-int logoRotation = 0;            // 0..2: how many matrices the ring has moved
-bool logoAnimActive = false;
-int logoAnimStep = 0;
-unsigned long logoLastSpinTime = 0;
+// --- MAKEY ANIMATION (Button C) STATE ---
+enum MakeyAction : uint8_t { MK_IDLE, MK_BLINK, MK_WAVE, MK_WALK, MK_CHEER };
+MakeyAction makeyAction = MK_IDLE;
+int makeyX = 12;                       // left column of Makey on the 36-column canvas (0, 12 or 24 at rest)
+int makeyTargetX = 12;                 // where a walk ends
+int makeyTick = 0;                     // fast-timer ticks into the current action
+unsigned long makeyNextActionTime = 0; // when the next random action starts
+int sideScroll = -1;                   // side matrices: -1 = showing 你好, otherwise scroll column of 深圳制汇节
+unsigned long sideNextScrollTime = 0;  // when 深圳制汇节 next scrolls through
 
 // --- COUNTDOWN & BLINKING STATE (Kept available for custom triggers) ---
 bool isCountdownActive = false;
@@ -44,7 +42,15 @@ bool isGoBlinkingActive = false;
 unsigned long goBlinkStartTime = 0;
 bool goIsCurrentlyOn = false;
 
-// --- NON-BLOCKING HOURLY VIBRATION CHIME STATE MACHINE ---
+// --- NON-BLOCKING VIBRATION PULSES ---
+constexpr int STARTUP_VIBRATIONS = 3;  // pulses when the hat powers on
+
+// --- BUTTON BEEPS (Modulino Buzzer) ---
+// A short beep on each press; pitch rises A -> B -> C so each button sounds different
+constexpr int BEEP_MS = 60;
+constexpr int BEEP_A_HZ = 880;
+constexpr int BEEP_B_HZ = 1320;
+constexpr int BEEP_C_HZ = 1760;
 int pendingVibrations = 0;
 bool vibroState = false;
 unsigned long lastVibroToggleTime = 0;
@@ -103,19 +109,71 @@ constexpr uint8_t getCharCol(char c, int col) {
     }
 }
 
-// --- WINTER BOOTCAMP WIDE SCROLL (spans the 3 matrices = 36 columns) ---
-constexpr char JUNCTION_STR[] = "WINTER BOOTCAMP 2026: PHYSICAL EDGE AI";
-constexpr int JUNCTION_LEN = sizeof(JUNCTION_STR) - 1;
-constexpr int WIDE_COLS = 36;
-constexpr int JUNCTION_TOTAL_COLS = WIDE_COLS + (JUNCTION_LEN * 6) + WIDE_COLS;
-constexpr int JUNCTION_TOTAL_FRAMES = JUNCTION_TOTAL_COLS - (WIDE_COLS - 1);
+// --- GREETING WIDE SCROLL (spans the 3 matrices = 36 columns) ---
+// Two messages take turns, one full pass each:
+//   0: "来打个招呼！"            (Come to say Hi!)
+//   1: "ARDUINO ♥ 深圳制汇节"   (Arduino loves Maker Faire Shenzhen)
+// Chinese characters are hand-drawn 8x8 glyphs.
+// Each byte is one column (left to right), bit 0 = top row; 0x00 = spacing.
+constexpr uint8_t MESSAGE_COLS[] = {
+    0x48, 0x2E, 0x1A, 0xFF, 0x1A, 0x2E, 0x48, 0x00,  // 来
+    0x92, 0xFF, 0x0A, 0x00, 0x02, 0x82, 0xFE, 0x02, 0x00,  // 打
+    0x08, 0x04, 0x02, 0xF9, 0x02, 0x04, 0x08, 0x00,  // 个
+    0x92, 0xFF, 0x0A, 0x00, 0xF5, 0x93, 0x99, 0xFF, 0x00,  // 招
+    0x1E, 0x12, 0x1E, 0x00, 0x06, 0x85, 0xFD, 0x07, 0x00,  // 呼
+    0x5F, 0x00,  // ！
+};
+constexpr int MESSAGE_LEN = sizeof(MESSAGE_COLS);
 
-constexpr uint8_t getJunctionColumn(int colIndex) {
+// "深圳制汇节" (Maker Faire Shenzhen): used by the Button B scroll and by Makey's side matrices
+constexpr uint8_t SHENZHEN_COLS[] = {
+    0x89, 0x52, 0x00, 0x53, 0x35, 0xFB, 0x35, 0x53, 0x00,  // 深
+    0x88, 0xFE, 0x88, 0x40, 0x3F, 0x00, 0x7E, 0x00, 0xFF, 0x00,  // 圳
+    0x7B, 0x0A, 0xFF, 0x4A, 0x7A, 0x00, 0x3E, 0x80, 0xFF, 0x00,  // 制
+    0x89, 0x52, 0x00, 0xFF, 0x81, 0x81, 0x81, 0x81, 0x00,  // 汇
+    0x12, 0x12, 0x17, 0xF2, 0x12, 0x57, 0x72, 0x02, 0x00,  // 节
+};
+constexpr int SHENZHEN_LEN = sizeof(SHENZHEN_COLS);
+// Heart ("loves")
+//   .......
+//   .XX.XX.
+//   XXXXXXX
+//   XXXXXXX
+//   .XXXXX.
+//   ..XXX..
+//   ...X...
+//   .......
+constexpr uint8_t GLYPH_HEART[7] = { 0x0C, 0x1E, 0x3E, 0x7C, 0x3E, 0x1E, 0x0C };
+constexpr int HEART_W = sizeof(GLYPH_HEART);
+
+constexpr char LOVES_WORD[] = "ARDUINO";              // drawn with the 5x8 Latin font
+constexpr int LOVES_WORD_COLS = (sizeof(LOVES_WORD) - 1) * 6;
+constexpr int LOVES_GAP = 3;                          // space between words
+constexpr int LOVES_LEN = LOVES_WORD_COLS + LOVES_GAP + HEART_W + LOVES_GAP + SHENZHEN_LEN;
+
+constexpr int WIDE_COLS = 36;
+
+// Column `textCol` of message 1
+constexpr uint8_t getLovesColumn(int textCol) {
+    if (textCol < LOVES_WORD_COLS) return getCharCol(LOVES_WORD[textCol / 6], textCol % 6);
+    textCol -= LOVES_WORD_COLS + LOVES_GAP;
+    if (textCol < 0) return 0x00;
+    if (textCol < HEART_W) return GLYPH_HEART[textCol];
+    textCol -= HEART_W + LOVES_GAP;
+    if (textCol < 0 || textCol >= SHENZHEN_LEN) return 0x00;
+    return SHENZHEN_COLS[textCol];
+}
+
+constexpr int greetingLen(int msg) { return msg == 0 ? MESSAGE_LEN : LOVES_LEN; }
+
+// Frames for one full pass: text enters from the right and leaves on the left
+constexpr int greetingFrames(int msg) { return WIDE_COLS + greetingLen(msg) + 1; }
+
+constexpr uint8_t getJunctionColumn(int msg, int colIndex) {
     if (colIndex < WIDE_COLS) return 0x00;
     int textCol = colIndex - WIDE_COLS;
-    int charIndex = textCol / 6;
-    if (charIndex >= JUNCTION_LEN) return 0x00;
-    return getCharCol(JUNCTION_STR[charIndex], textCol % 6);
+    if (textCol >= greetingLen(msg)) return 0x00;
+    return msg == 0 ? MESSAGE_COLS[textCol] : getLovesColumn(textCol);
 }
 
 // --- STATIC "GO" GENERATOR ---
@@ -132,46 +190,173 @@ constexpr MatrixFrame makeGoFrame() {
 }
 constexpr MatrixFrame FRAME_GO = makeGoFrame();
 
-// --- PARTNER LOGOS (Button C) ---
+// --- MAKEY, the Maker Faire robot (Button C) ---
 // Each byte is one column (left to right), bit 0 = top row.
-// Qualcomm "Q": round ring with the tail out the bottom right
+// MAKEY_WITH_M: 1 = body drawn as an "M" under the shoulder bar, 0 = solid body.
+#define MAKEY_WITH_M 1
+
+#if MAKEY_WITH_M
+
+// Standing
+//   ....XXXX....
+//   ...X.XX.X...
+//   .XXXXXXXXXX.
+//   .X.XX..XX.X.
+//   .X.X.XX.X.X.
+//   .X.X....X.X.
+//   ....X..X....
+//   ...XX..XX...
+constexpr uint8_t MAKEY_STAND[12] = { 0x00, 0x3C, 0x04, 0xBE, 0xCD, 0x17, 0x17, 0xCD, 0xBE, 0x04, 0x3C, 0x00 };
+
+// Blinking
+//   ....XXXX....
 //   ...XXXXXX...
+//   .XXXXXXXXXX.
+//   .X.XX..XX.X.
+//   .X.X.XX.X.X.
+//   .X.X....X.X.
+//   ....X..X....
+//   ...XX..XX...
+constexpr uint8_t MAKEY_BLINK[12] = { 0x00, 0x3C, 0x04, 0xBE, 0xCF, 0x17, 0x17, 0xCF, 0xBE, 0x04, 0x3C, 0x00 };
+
+// Walking stride (alternates with standing)
+//   ....XXXX....
+//   ...X.XX.X...
+//   .XXXXXXXXXX.
+//   .X.XX..XX.X.
+//   .X.X.XX.X.X.
+//   .X.X....X.X.
+//   ...X....X...
 //   ..XX....XX..
-//   .XX......XX.
-//   .XX......XX.
-//   .XX...X..XX.
-//   ..XX...XXX..
-//   ...XXXXXXX..
-//   .........XX.
-constexpr uint8_t QUALCOMM_Q_COLS[12] = { 0x00, 0x1C, 0x3E, 0x63, 0x41, 0x41, 0x51, 0x61, 0x63, 0xFE, 0x9C, 0x00 };
+constexpr uint8_t MAKEY_STRIDE[12] = { 0x00, 0x3C, 0x84, 0xFE, 0x0D, 0x17, 0x17, 0x0D, 0xFE, 0x84, 0x3C, 0x00 };
 
-// FPT wordmark
-//   XXX.XXX.XXX.
-//   X...X.X..X..
-//   X...X.X..X..
-//   XXX.XXX..X..
-//   X...X....X..
-//   X...X....X..
-//   X...X....X..
-//   X...X....X..
-constexpr uint8_t FPT_COLS[12] = { 0xFF, 0x09, 0x09, 0x00, 0xFF, 0x09, 0x0F, 0x00, 0x01, 0xFF, 0x01, 0x00 };
+// Waving, arm up
+//   ....XXXX..X.
+//   ...X.XX.X.X.
+//   .XXXXXXXXXX.
+//   .X.XX..XX...
+//   .X.X.XX.X...
+//   .X.X....X...
+//   ....X..X....
+//   ...XX..XX...
+constexpr uint8_t MAKEY_WAVE_A[12] = { 0x00, 0x3C, 0x04, 0xBE, 0xCD, 0x17, 0x17, 0xCD, 0xBE, 0x04, 0x07, 0x00 };
 
-// Arduino infinity logo (same bitmap as LEDMATRIX_ARDUINO_LOOP)
-constexpr uint8_t ARDUINO_COLS[12] = { 0x3C, 0x42, 0x42, 0x42, 0x24, 0x18, 0x18, 0x24, 0x42, 0x42, 0x42, 0x3C };
+// Waving, arm out
+//   ....XXXX...X
+//   ...X.XX.X.X.
+//   .XXXXXXXXXX.
+//   .X.XX..XX...
+//   .X.X.XX.X...
+//   .X.X....X...
+//   ....X..X....
+//   ...XX..XX...
+constexpr uint8_t MAKEY_WAVE_B[12] = { 0x00, 0x3C, 0x04, 0xBE, 0xCD, 0x17, 0x17, 0xCD, 0xBE, 0x04, 0x06, 0x01 };
 
-constexpr const uint8_t* LOGO_RING[3] = { QUALCOMM_Q_COLS, ARDUINO_COLS, FPT_COLS };
+// Cheering, both arms up
+//   .X..XXXX..X.
+//   .X.X.XX.X.X.
+//   .XXXXXXXXXX.
+//   ...XX..XX...
+//   ...X.XX.X...
+//   ...X....X...
+//   ....X..X....
+//   ...XX..XX...
+constexpr uint8_t MAKEY_CHEER[12] = { 0x00, 0x07, 0x04, 0xBE, 0xCD, 0x17, 0x17, 0xCD, 0xBE, 0x04, 0x07, 0x00 };
 
-// Spin animation: a stream of logos (k = 0, 1, 2, ...) moving left one column per tick,
-// one empty matrix apart (24 columns from one logo to the next).
-//  - Start: logos 0..2 sit side by side and set off one at a time, each once the one
-//    ahead has opened a one-matrix gap, so they never move as a block.
-//  - Stop:  logos LOGO_SPIN_LAST..+2 park one at a time on matrices 1, 2, 3, which leaves
-//    the layout one matrix further on (LOGO_SPIN_LAST % 3 == 1).
-constexpr int LOGO_SPIN_SPACING = 24;
-constexpr int LOGO_SPIN_LAST = 7;                                     // ~3 laps before parking
-constexpr unsigned long LOGO_ANIM_INTERVAL_MS = 60000;                 // spin once a minute
-constexpr int LOGO_ANIM_STEPS = LOGO_SPIN_SPACING * LOGO_SPIN_LAST + 24; // tick when the last logo parks
+#else
 
+// Standing
+//   ....XXXX....
+//   ...X.XX.X...
+//   .XXXXXXXXXX.
+//   .X.XX..XX.X.
+//   .X.XXXXXX.X.
+//   .X.XXXXXX.X.
+//   ....X..X....
+//   ...XX..XX...
+constexpr uint8_t MAKEY_STAND[12] = { 0x00, 0x3C, 0x04, 0xBE, 0xFD, 0x37, 0x37, 0xFD, 0xBE, 0x04, 0x3C, 0x00 };
+
+// Blinking
+//   ....XXXX....
+//   ...XXXXXX...
+//   .XXXXXXXXXX.
+//   .X.XX..XX.X.
+//   .X.XXXXXX.X.
+//   .X.XXXXXX.X.
+//   ....X..X....
+//   ...XX..XX...
+constexpr uint8_t MAKEY_BLINK[12] = { 0x00, 0x3C, 0x04, 0xBE, 0xFF, 0x37, 0x37, 0xFF, 0xBE, 0x04, 0x3C, 0x00 };
+
+// Walking stride (alternates with standing)
+//   ....XXXX....
+//   ...X.XX.X...
+//   .XXXXXXXXXX.
+//   .X.XX..XX.X.
+//   .X.XXXXXX.X.
+//   .X.XXXXXX.X.
+//   ...X....X...
+//   ..XX....XX..
+constexpr uint8_t MAKEY_STRIDE[12] = { 0x00, 0x3C, 0x84, 0xFE, 0x3D, 0x37, 0x37, 0x3D, 0xFE, 0x84, 0x3C, 0x00 };
+
+// Waving, arm up
+//   ....XXXX..X.
+//   ...X.XX.X.X.
+//   .XXXXXXXXXX.
+//   .X.XX..XX...
+//   .X.XXXXXX...
+//   .X.XXXXXX...
+//   ....X..X....
+//   ...XX..XX...
+constexpr uint8_t MAKEY_WAVE_A[12] = { 0x00, 0x3C, 0x04, 0xBE, 0xFD, 0x37, 0x37, 0xFD, 0xBE, 0x04, 0x07, 0x00 };
+
+// Waving, arm out
+//   ....XXXX...X
+//   ...X.XX.X.X.
+//   .XXXXXXXXXX.
+//   .X.XX..XX...
+//   .X.XXXXXX...
+//   .X.XXXXXX...
+//   ....X..X....
+//   ...XX..XX...
+constexpr uint8_t MAKEY_WAVE_B[12] = { 0x00, 0x3C, 0x04, 0xBE, 0xFD, 0x37, 0x37, 0xFD, 0xBE, 0x04, 0x06, 0x01 };
+
+// Cheering, both arms up
+//   .X..XXXX..X.
+//   .X.X.XX.X.X.
+//   .XXXXXXXXXX.
+//   ...XX..XX...
+//   ...XXXXXX...
+//   ...XXXXXX...
+//   ....X..X....
+//   ...XX..XX...
+constexpr uint8_t MAKEY_CHEER[12] = { 0x00, 0x07, 0x04, 0xBE, 0xFD, 0x37, 0x37, 0xFD, 0xBE, 0x04, 0x07, 0x00 };
+
+#endif
+
+// "你好" (Hello) shown on the two matrices Makey is not on
+// 你 (ni)
+//   ..X..X...
+//   .X..X....
+//   XX.XXXXXX
+//   .X.X....X
+//   .X...X...
+//   .X.X.X.X.
+//   .X.X.X.X.
+//   .X..XX...
+constexpr uint8_t GLYPH_NI[9] = { 0x04, 0xFE, 0x01, 0x6C, 0x86, 0xF5, 0x04, 0x64, 0x0C };
+
+// 好 (hao)
+//   .X.......
+//   .X...XXXX
+//   XXXX...X.
+//   X..X..X..
+//   X.X..XXXX
+//   .X....X..
+//   .XX...X..
+//   X..X.XX..
+constexpr uint8_t GLYPH_HAO[9] = { 0x9C, 0x67, 0x54, 0x8C, 0x00, 0x92, 0xFA, 0x16, 0x12 };
+
+constexpr unsigned long SIDE_HELLO_MS = 6000;   // how long 你好 shows between Shenzhen scrolls
 
 // --- STANDARD TEMPERATURE FONT ---
 constexpr uint8_t FONT_5x8[10][5] = {
@@ -218,38 +403,13 @@ ModulinoVibro vibro;
 ModulinoBuzzer buzzer;
 
 float celsius = 0;
-int matrix2_mode = 0; // 0 = Logo, 3 = Winter Bootcamp 2026 (all matrices), 4 = Partner logos (all matrices)
+int matrix2_mode = 0; // 0 = Arduino logo, 3 = Greeting scroll (all matrices), 4 = Makey (all matrices)
 
 // Physical left-to-right order of the matrices for the wide scroll
 ModulinoLEDMatrix* const WIDE_PANELS[3] = { &matrix_1, &matrix_2, &matrix_3 };
 
-void showJunctionFrame(int offset) {
-  for (int p = 0; p < 3; p++) {
-    uint8_t c[12] = {0};
-    for (int i = 0; i < 12; i++) { c[i] = getJunctionColumn(offset + p * 12 + i); }
-    uint32_t frame[4];
-    frame[0] = ((uint32_t)c[0] << 24) | ((uint32_t)c[1] << 16) | ((uint32_t)c[2] << 8) | c[3];
-    frame[1] = ((uint32_t)c[4] << 24) | ((uint32_t)c[5] << 16) | ((uint32_t)c[6] << 8) | c[7];
-    frame[2] = ((uint32_t)c[8] << 24) | ((uint32_t)c[9] << 16) | ((uint32_t)c[10] << 8) | c[11];
-    frame[3] = 66;
-    WIDE_PANELS[p]->setFrame(frame);
-  }
-}
-
-// Draws the spin animation at tick `t` (0 = logos at rest), for the current logoRotation
-void showLogoSpin(int t) {
-  uint8_t c[36] = {0};
-  for (int k = 0; k <= LOGO_SPIN_LAST + 2; k++) {
-    int x = LOGO_SPIN_SPACING * k - t;                                  // moving with the stream
-    if (k < 3) x = min(x, 12 * k);                                      // not started yet
-    if (k >= LOGO_SPIN_LAST) x = max(x, 12 * (k - LOGO_SPIN_LAST));     // already parked
-    if (x <= -12 || x >= 36) continue;
-    const uint8_t* logo = LOGO_RING[(logoRotation + k) % 3];
-    for (int i = 0; i < 12; i++) {
-      int col = x + i;
-      if (col >= 0 && col < 36) c[col] = logo[i];
-    }
-  }
+// Sends a 36-column canvas to the 3 matrices, left to right
+void showCanvas(const uint8_t* c) {
   for (int p = 0; p < 3; p++) {
     const uint8_t* m = c + p * 12;
     uint32_t frame[4];
@@ -259,6 +419,114 @@ void showLogoSpin(int t) {
     frame[3] = 66;
     WIDE_PANELS[p]->setFrame(frame);
   }
+}
+
+void showJunctionFrame(int offset) {
+  uint8_t c[36];
+  for (int i = 0; i < 36; i++) { c[i] = getJunctionColumn(greetingMsg, offset + i); }
+  showCanvas(c);
+}
+
+// --- MAKEY ANIMATION ---
+const uint8_t* makeySprite = MAKEY_STAND;   // Makey's current pose
+
+// Draws Makey at makeyX. The other two matrices show 你好, or 深圳制汇节 scrolling
+// through them (left to right, skipping Makey); they stay dark while Makey walks.
+void drawMakeyScene() {
+  uint8_t c[36] = {0};
+  if (makeyAction != MK_WALK) {
+    int makeyPanel = makeyX / 12;
+    int side[2], n = 0;
+    for (int p = 0; p < 3; p++) if (p != makeyPanel) side[n++] = p;
+    if (sideScroll < 0) {
+      for (int i = 0; i < 9; i++) {
+        c[side[0] * 12 + 1 + i] = GLYPH_NI[i];
+        c[side[1] * 12 + 1 + i] = GLYPH_HAO[i];
+      }
+    } else {
+      for (int v = 0; v < 24; v++) {
+        int t = sideScroll + v - 24;   // text enters from the right
+        c[side[v / 12] * 12 + v % 12] = (t >= 0 && t < SHENZHEN_LEN) ? SHENZHEN_COLS[t] : 0x00;
+      }
+    }
+  }
+  for (int i = 0; i < 12; i++) {
+    int col = makeyX + i;
+    if (col >= 0 && col < 36) c[col] |= makeySprite[i];
+  }
+  showCanvas(c);
+}
+
+// Back to standing still, and pick when the next action starts
+void makeyFinish() {
+  makeyAction = MK_IDLE;
+  makeySprite = MAKEY_STAND;
+  makeyNextActionTime = millis() + random(2500, 6000);
+}
+
+void makeyStartAction() {
+  makeyTick = 0;
+  long r = random(100);
+  if (r < 30)      makeyAction = MK_BLINK;
+  else if (r < 60) makeyAction = MK_WAVE;
+  else if (r < 90 && sideScroll < 0) {
+    // Walk to one of the other two matrices (not while 深圳制汇节 is scrolling)
+    makeyAction = MK_WALK;
+    int panel = makeyX / 12;
+    makeyTargetX = ((panel + 1 + random(2)) % 3) * 12;
+  }
+  else             makeyAction = MK_CHEER;
+}
+
+// Starts Makey standing on the middle matrix
+void makeyBegin() {
+  makeyX = 12;
+  makeyAction = MK_IDLE;
+  makeySprite = MAKEY_STAND;
+  makeyNextActionTime = millis() + 2000;
+  sideScroll = -1;
+  sideNextScrollTime = millis() + SIDE_HELLO_MS;
+  drawMakeyScene();
+}
+
+// Called on every fast-timer tick (scrollSpeed ms) while in Makey mode
+void makeyUpdate() {
+  makeyTick++;
+  switch (makeyAction) {
+    case MK_IDLE:
+      if ((long)(millis() - makeyNextActionTime) >= 0) makeyStartAction();
+      break;
+    case MK_BLINK:
+      makeySprite = MAKEY_BLINK;
+      if (makeyTick >= 3) makeyFinish();
+      break;
+    case MK_WAVE:
+      makeySprite = ((makeyTick / 4) % 2) ? MAKEY_WAVE_B : MAKEY_WAVE_A;
+      if (makeyTick >= 25) makeyFinish();
+      break;
+    case MK_CHEER:
+      makeySprite = ((makeyTick / 5) % 2) ? MAKEY_STAND : MAKEY_CHEER;
+      if (makeyTick >= 30) makeyFinish();
+      break;
+    case MK_WALK:
+      if (makeyTick % 2 == 0) makeyX += (makeyTargetX > makeyX) ? 1 : -1;   // one column every 2 ticks
+      makeySprite = ((makeyX / 3) % 2) ? MAKEY_STRIDE : MAKEY_STAND;
+      if (makeyX == makeyTargetX) {
+        makeyFinish();
+        sideNextScrollTime = millis() + SIDE_HELLO_MS;   // say 你好 first on arrival
+      }
+      break;
+  }
+
+  // Side matrices: 你好 for a while, then one pass of 深圳制汇节
+  if (sideScroll < 0) {
+    if ((long)(millis() - sideNextScrollTime) >= 0 && makeyAction != MK_WALK) sideScroll = 0;
+  } else if (++sideScroll > 24 + SHENZHEN_LEN) {
+    sideScroll = -1;
+    sideNextScrollTime = millis() + SIDE_HELLO_MS;
+  }
+
+  drawMakeyScene();
 }
 
 void updateVibration() {
@@ -284,14 +552,6 @@ void setup() {
   Modulino.begin();
   Wire.setClock(400000); 
 
-  RTC.begin();
-  RTCTime savedTime;
-  RTC.getTime(savedTime);
-  if (!RTC.isRunning()) {
-    RTCTime startTime(15, Month::OCTOBER, 2026, 9, 59, 0, DayOfWeek::MONDAY, SaveLight::SAVING_TIME_INACTIVE);
-    RTC.setTime(startTime);
-  }
-
   thermo.begin();
   matrix_1.begin();
   matrix_2.begin();
@@ -308,24 +568,12 @@ void setup() {
   matrix2_mode = 0;
   matrix_2.setFrame(LEDMATRIX_ARDUINO_LOOP);
   lastThermoTime = millis();
+
+  pendingVibrations = STARTUP_VIBRATIONS;   // "I'm awake" buzz
 }
 
 void loop() {
   updateVibration();
-
-  // --- RTC HOURLY CHECK ---
-  if (millis() - lastRtcCheckTime >= 1000) {
-    lastRtcCheckTime = millis();
-    RTCTime currentTime;
-    RTC.getTime(currentTime);
-    int currentHour = currentTime.getHour(); 
-    if (currentHour != lastVibratedHour) {
-      lastVibratedHour = currentHour;
-      int count = currentHour % 12;
-      if (count == 0) count = 12;
-      pendingVibrations = count;
-    }
-  }
 
   // --- BUTTON CONTROL LOGIC ---
   buttons.update();
@@ -334,35 +582,38 @@ void loop() {
   bool stateA = buttons.isPressed(0);
   if (stateA && !lastStateA) {
     pendingVibrations = 1;
+    buzzer.tone(BEEP_A_HZ, BEEP_MS);
     if (matrix2_mode >= 3) { lastThermoTime = 0; matrix_1.clear(); } // Restore temperature on matrix 1 right away
     matrix2_mode = 0;
     matrix_2.setFrame(LEDMATRIX_ARDUINO_LOOP);
   }
   lastStateA = stateA;
 
-  // Button B (Winter Bootcamp 2026 Mode) Edge Detection
+  // Button B (Greeting Scroll) Edge Detection
   bool stateB = buttons.isPressed(1);
   if (stateB && !lastStateB) {
-    // Wide Winter Bootcamp 2026 scroll across the 3 matrices
+    // Wide scroll across the 3 matrices: "来打个招呼！", then "ARDUINO ♥ 深圳制汇节", and so on
     pendingVibrations = 2;
+    buzzer.tone(BEEP_B_HZ, BEEP_MS);
     matrix2_mode = 3;
     junctionScrollCol = 0;
+    greetingMsg = 0;
     matrix_1.clear();
     matrix_2.clear();
     matrix_3.clear();
   }
   lastStateB = stateB;
 
-  // Button C (Partner Logos) Edge Detection
+  // Button C (Makey) Edge Detection
   bool stateC = buttons.isPressed(2);
   if (stateC && !lastStateC) {
-    // Qualcomm Q | Arduino logo | FPT, spinning one matrix further every minute
-    pendingVibrations = 1;
+    // Makey lives on all 3 matrices: blinks, waves, cheers and walks around,
+    // with 你好 / 深圳制汇节 on the matrices it is not standing on
+    pendingVibrations = 3;
+    buzzer.tone(BEEP_C_HZ, BEEP_MS);
+    randomSeed(micros());
     matrix2_mode = 4;
-    logoRotation = 0;
-    logoAnimActive = false;
-    logoLastSpinTime = millis();
-    showLogoSpin(0);
+    makeyBegin();
   }
   lastStateC = stateC;
 
@@ -437,31 +688,20 @@ void loop() {
   // --- NORMAL ANIMATION TIERS ---
   else {
     
-    // --- TIER 1: FAST TIMER (Winter Bootcamp 2026 Wide Scroll) ---
+    // --- TIER 1: FAST TIMER (Greeting Wide Scroll + Makey Animation) ---
     if (millis() - lastScrollTime >= scrollSpeed) {
       lastScrollTime = millis();
 
       if (matrix2_mode == 3) {
         showJunctionFrame(junctionScrollCol);
         junctionScrollCol++;
-        if (junctionScrollCol >= JUNCTION_TOTAL_FRAMES) junctionScrollCol = 0;
+        if (junctionScrollCol >= greetingFrames(greetingMsg)) {
+          junctionScrollCol = 0;
+          greetingMsg = 1 - greetingMsg;   // next pass shows the other message
+        }
       }
 
-      if (matrix2_mode == 4) {
-        if (!logoAnimActive && millis() - logoLastSpinTime >= LOGO_ANIM_INTERVAL_MS) {
-          logoAnimActive = true;
-          logoAnimStep = 0;
-        }
-        if (logoAnimActive) {
-          logoAnimStep++;
-          showLogoSpin(logoAnimStep);
-          if (logoAnimStep >= LOGO_ANIM_STEPS) {
-            logoAnimActive = false;
-            logoRotation = (logoRotation + 1) % 3;
-            logoLastSpinTime = millis();
-          }
-        }
-      }
+      if (matrix2_mode == 4) makeyUpdate();
     }
 
     // --- TIER 2: MEDIUM TIMER (IR Sensor & Heatwave) ---
