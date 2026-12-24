@@ -42,7 +42,9 @@ A press gives a beep (low for A, mid for B, high for C) and 1, 2 or 3 vibration 
 
 ### B: Christmas messages
 
-They scroll across the three matrices in random order, each followed by a small picture. All of them show once before any repeats:
+They scroll across the three matrices in random order, each followed by a small picture. All of them show once before any repeats.
+
+Between one message and the next, the hat waits a random time from 10 seconds to 3 minutes while a few stars blink. Press B to bring the next message right away.
 
 - **Feliz Navidad** (a tree)
 - **Con mi burrito sabanero voy camino de Belén** (a donkey)
@@ -56,6 +58,8 @@ They scroll across the three matrices in random order, each followed by a small 
 - **Joyeux noël** (a snowman)
 - **圣诞快乐**, "Merry Christmas" in Chinese (candles)
 - **Hala Madrid** (a tree ball)
+- **Bebé a bordo** (a pram)
+- **Feliz 2027** (fireworks)
 
 ### C: Christmas animations
 
@@ -88,6 +92,7 @@ You can also open `arduino_modulino_hat/arduino_modulino_hat.ino` in the Arduino
 | Animations | `christmas_animations.h`. Add a function and list it in `TILES` (one matrix) or `SCENES` (all three) |
 | Length of each show | `TILE_FRAMES`, and the frame count next to each scene in `SCENES` (10 frames = 1 s) |
 | Carols | `CAROLS` in `christmas_carols.h`, written as notes (`E5:2` = E, octave 5, 2 beats) |
+| Wait between messages | `MESSAGE_WAIT_MIN_MS` and `MESSAGE_WAIT_MAX_MS` in the `.ino` |
 | Message speed | `scrollSpeed` in the `.ino` (ms per column) |
 | How long a long press is | `LONG_PRESS_MS` in the `.ino` |
 | Beep pitch and length | `BEEP_A_HZ`, `BEEP_B_HZ`, `BEEP_C_HZ`, `BEEP_MS` in the `.ino` |

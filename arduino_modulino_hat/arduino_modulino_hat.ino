@@ -33,6 +33,12 @@ bool btnCHandledLong = false;
 int messageStep = 0;          // scroll position of the message
 int messageIndex = -1;        // which message is scrolling
 uint32_t messagesShown = 0;   // one bit per message already shown in this round
+// A random wait between one message and the next, so they are not overwhelming
+constexpr unsigned long MESSAGE_WAIT_MIN_MS = 10000;
+constexpr unsigned long MESSAGE_WAIT_MAX_MS = 180000;
+bool messageWaiting = false;
+unsigned long messageWaitStart = 0;
+unsigned long messageWait = 0;
 
 // --- CHRISTMAS ANIMATIONS (Button C) STATE ---
 unsigned long lastAnimTime = 0;
@@ -225,13 +231,28 @@ void nextMessage() {
   do { messageIndex = random(xmas::MESSAGE_COUNT); } while (messageIndex == previous || (messagesShown >> messageIndex & 1));
   messagesShown |= 1UL << messageIndex;
   messageStep = 0;
+  messageWaiting = false;
 }
 
 void messagesUpdate() {
   xmas::Canvas c(xmas::WIDE_W);
+  if (messageWaiting) {
+    // A few stars blink meanwhile, so the hat does not look switched off
+    unsigned long waited = millis() - messageWaitStart;
+    if (waited < messageWait) {
+      for (int p = 0; p < 3; p++) xmas::tileOn(c, p, xmas::night, waited / xmas::ANIM_FRAME_MS, messageIndex * 3 + p);
+      showCanvas(c);
+      return;
+    }
+    nextMessage();
+  }
   bool visible = xmas::drawMessage(c, xmas::MESSAGES[messageIndex], messageStep++);
   showCanvas(c);
-  if (!visible) nextMessage();
+  if (!visible) {
+    messageWaiting = true;
+    messageWaitStart = millis();
+    messageWait = random(MESSAGE_WAIT_MIN_MS, MESSAGE_WAIT_MAX_MS + 1);
+  }
 }
 
 // --- CHRISTMAS ANIMATIONS ---
@@ -405,7 +426,8 @@ void loop() {
   // Button B (Christmas Messages) Edge Detection
   bool stateB = buttonState[1];
   if (stateB && !lastStateB) {
-    // Messages scroll across the 3 matrices, in random order. Press again to skip to the next one
+    // Messages scroll across the 3 matrices, in random order and with a random wait
+    // in between. Press again to bring the next one right away
     stopCarol();
     pendingVibrations = 2;
     buzzer.tone(BEEP_B_HZ, BEEP_MS);

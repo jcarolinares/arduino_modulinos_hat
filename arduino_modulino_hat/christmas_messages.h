@@ -4,7 +4,7 @@
  * Write them as plain text: ñ, accents, ë, ¡! and ¿? all work, in upper or lower case.
  * Chinese needs a drawing for each character, see CHINESE below.
  * Each message is followed by a little picture: any of the 12x8 tiles of
- * christmas_animations.h, or the heart and the fish below.
+ * christmas_animations.h, or the ones drawn below.
  * They play in random order, all of them once before any repeats.
  */
 #pragma once
@@ -47,6 +47,33 @@ inline void fish(Canvas& c, int t, uint32_t) {
   c.set(11, 3 - t / 3 % 4);                   // bubbles
 }
 
+// A pram, bouncing as it rolls
+inline void pram(Canvas& c, int t, uint32_t) {
+  c.blit(
+    "..####......\n"
+    ".######.....\n"
+    "#######...##\n"
+    "#######..#..\n"
+    "##########..\n"
+    ".########...\n", 0, t / 4 % 2);
+  c.rect(2, 6, 2, 2);   // wheels
+  c.rect(6, 6, 2, 2);
+}
+
+// A rocket goes up and bursts
+inline void fireworks(Canvas& c, int t, uint32_t seed) {
+  int step = t % 16;
+  int x = 5 + rnd(t / 16, seed) % 3 - 1;
+  if (step < 5) { c.rect(x, 7 - step, 1, 2); return; }
+  int r = (step - 5) / 2;
+  if (r > 4) return;
+  static const int8_t RAYS[8][2] = { {1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1} };
+  for (int i = 0; i < 8; i++) {
+    c.set(x + RAYS[i][0] * r, 3 + RAYS[i][1] * r);
+    if (r > 1) c.set(x + RAYS[i][0] * (r - 1), 3 + RAYS[i][1] * (r - 1));
+  }
+}
+
 struct Message {
   const char* text;
   DrawFn picture;
@@ -65,6 +92,8 @@ const Message MESSAGES[] = {
   { "Joyeux noël", snowman },
   { "圣诞快乐", candles },
   { "Hala Madrid", ball },
+  { "Bebé a bordo", pram },
+  { "Feliz 2027", fireworks },
 };
 constexpr int MESSAGE_COUNT = sizeof(MESSAGES) / sizeof(MESSAGES[0]);
 constexpr int PICTURE_GAP = 4;   // columns between the text and its picture
