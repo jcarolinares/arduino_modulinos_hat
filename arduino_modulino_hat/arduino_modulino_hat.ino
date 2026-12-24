@@ -1,11 +1,13 @@
 /**
- * Modulino LED Matrix + Sensors + Animated Makey + Maker Faire Shenzhen 2026 + Buzzer
+ * Modulino LED Matrix + Sensors + Christmas Messages, Animations and Carols + Buzzer
  */
 #include "ArduinoGraphics.h"
 #include <Arduino_Modulino.h>
 #include "Modulino_LED_Matrix.h"
 #include "LEDMatrixGallery.h"
 #include "matrix_collection.h"
+#include "christmas_animations.h"
+#include "christmas_carols.h"
 #include <math.h>
 
 // --- TASK SCHEDULING TIMERS ---
@@ -13,26 +15,44 @@ unsigned long lastScrollTime = 0;
 unsigned long lastHeatwaveTime = 0;
 unsigned long lastThermoTime = 0;
 
-int scrollSpeed = 70; 
+int scrollSpeed = 70; // ms per column of the messages
 
 // --- BUTTON STATE TRACKING ---
+constexpr unsigned long BUTTON_POLL_MS = 25;   // leaves the I2C bus free for the music
+constexpr unsigned long LONG_PRESS_MS = 700;
+unsigned long lastButtonPoll = 0;
+bool rawState[3] = {false, false, false};      // last reading of each button
+bool buttonState[3] = {false, false, false};   // reading confirmed twice in a row
 bool lastStateB = false;
 bool lastStateA = false;
 bool lastStateC = false;
+unsigned long btnCPressStart = 0;
+bool btnCHandledLong = false;
 
-// --- GREETING SCROLL (Button B) STATE ---
-int junctionScrollCol = 0;
-int greetingMsg = 0;          // which message is scrolling (0 or 1), they alternate
+// --- CHRISTMAS MESSAGES (Button B) STATE ---
+int messageStep = 0;          // scroll position of the message
+int messageIndex = 0;         // which message is scrolling
 
-// --- MAKEY ANIMATION (Button C) STATE ---
-enum MakeyAction : uint8_t { MK_IDLE, MK_BLINK, MK_WAVE, MK_WALK, MK_CHEER };
-MakeyAction makeyAction = MK_IDLE;
-int makeyX = 12;                       // left column of Makey on the 36-column canvas (0, 12 or 24 at rest)
-int makeyTargetX = 12;                 // where a walk ends
-int makeyTick = 0;                     // fast-timer ticks into the current action
-unsigned long makeyNextActionTime = 0; // when the next random action starts
-int sideScroll = -1;                   // side matrices: -1 = showing 你好, otherwise scroll column of 深圳制汇节
-unsigned long sideNextScrollTime = 0;  // when 深圳制汇节 next scrolls through
+// --- CHRISTMAS ANIMATIONS (Button C) STATE ---
+unsigned long lastAnimTime = 0;
+int showFrame = 0;            // frames since the current show started
+int showScene = -1;           // scene across the 3 matrices, or -1 = one tile on each matrix
+int showTiles[3] = {0, 0, 0}; // the tiles, left to right
+uint32_t showSeed = 0;
+
+// --- CAROL PLAYER (long press on Button C) STATE ---
+constexpr int REPEAT_GAP_MS = 35;              // between two equal notes, so they are heard apart
+constexpr int OVERLAP_MS = 80;                 // a note rings until the next one replaces it
+constexpr unsigned long NOTE_REFRESH_MS = 15;  // how often the sounding note is sent again
+constexpr int BUS_QUIET_US = 400;              // free bus before and after a message to the buzzer
+bool carolPlaying = false;
+int carolIndex = -1;
+const char* carolPos = nullptr;                // where the next note is read from
+bool carolHasNext = false;
+unsigned long nextNoteAt = 0;
+uint16_t soundFreq = 0;                        // the note sounding now
+unsigned long soundSent = 0;
+unsigned long soundEnd = 0;
 
 // --- COUNTDOWN & BLINKING STATE (Kept available for custom triggers) ---
 bool isCountdownActive = false;
@@ -109,73 +129,6 @@ constexpr uint8_t getCharCol(char c, int col) {
     }
 }
 
-// --- GREETING WIDE SCROLL (spans the 3 matrices = 36 columns) ---
-// Two messages take turns, one full pass each:
-//   0: "来打个招呼！"            (Come to say Hi!)
-//   1: "ARDUINO ♥ 深圳制汇节"   (Arduino loves Maker Faire Shenzhen)
-// Chinese characters are hand-drawn 8x8 glyphs.
-// Each byte is one column (left to right), bit 0 = top row; 0x00 = spacing.
-constexpr uint8_t MESSAGE_COLS[] = {
-    0x48, 0x2E, 0x1A, 0xFF, 0x1A, 0x2E, 0x48, 0x00,  // 来
-    0x92, 0xFF, 0x0A, 0x00, 0x02, 0x82, 0xFE, 0x02, 0x00,  // 打
-    0x08, 0x04, 0x02, 0xF9, 0x02, 0x04, 0x08, 0x00,  // 个
-    0x92, 0xFF, 0x0A, 0x00, 0xF5, 0x93, 0x99, 0xFF, 0x00,  // 招
-    0x1E, 0x12, 0x1E, 0x00, 0x06, 0x85, 0xFD, 0x07, 0x00,  // 呼
-    0x5F, 0x00,  // ！
-};
-constexpr int MESSAGE_LEN = sizeof(MESSAGE_COLS);
-
-// "深圳制汇节" (Maker Faire Shenzhen): used by the Button B scroll and by Makey's side matrices
-constexpr uint8_t SHENZHEN_COLS[] = {
-    0x89, 0x52, 0x00, 0x53, 0x35, 0xFB, 0x35, 0x53, 0x00,  // 深
-    0x88, 0xFE, 0x88, 0x40, 0x3F, 0x00, 0x7E, 0x00, 0xFF, 0x00,  // 圳
-    0x7B, 0x0A, 0xFF, 0x4A, 0x7A, 0x00, 0x3E, 0x80, 0xFF, 0x00,  // 制
-    0x89, 0x52, 0x00, 0xFF, 0x81, 0x81, 0x81, 0x81, 0x00,  // 汇
-    0x12, 0x12, 0x17, 0xF2, 0x12, 0x57, 0x72, 0x02, 0x00,  // 节
-};
-constexpr int SHENZHEN_LEN = sizeof(SHENZHEN_COLS);
-// Heart ("loves")
-//   .......
-//   .XX.XX.
-//   XXXXXXX
-//   XXXXXXX
-//   .XXXXX.
-//   ..XXX..
-//   ...X...
-//   .......
-constexpr uint8_t GLYPH_HEART[7] = { 0x0C, 0x1E, 0x3E, 0x7C, 0x3E, 0x1E, 0x0C };
-constexpr int HEART_W = sizeof(GLYPH_HEART);
-
-constexpr char LOVES_WORD[] = "ARDUINO";              // drawn with the 5x8 Latin font
-constexpr int LOVES_WORD_COLS = (sizeof(LOVES_WORD) - 1) * 6;
-constexpr int LOVES_GAP = 3;                          // space between words
-constexpr int LOVES_LEN = LOVES_WORD_COLS + LOVES_GAP + HEART_W + LOVES_GAP + SHENZHEN_LEN;
-
-constexpr int WIDE_COLS = 36;
-
-// Column `textCol` of message 1
-constexpr uint8_t getLovesColumn(int textCol) {
-    if (textCol < LOVES_WORD_COLS) return getCharCol(LOVES_WORD[textCol / 6], textCol % 6);
-    textCol -= LOVES_WORD_COLS + LOVES_GAP;
-    if (textCol < 0) return 0x00;
-    if (textCol < HEART_W) return GLYPH_HEART[textCol];
-    textCol -= HEART_W + LOVES_GAP;
-    if (textCol < 0 || textCol >= SHENZHEN_LEN) return 0x00;
-    return SHENZHEN_COLS[textCol];
-}
-
-constexpr int greetingLen(int msg) { return msg == 0 ? MESSAGE_LEN : LOVES_LEN; }
-
-// Frames for one full pass: text enters from the right and leaves on the left
-constexpr int greetingFrames(int msg) { return WIDE_COLS + greetingLen(msg) + 1; }
-
-constexpr uint8_t getJunctionColumn(int msg, int colIndex) {
-    if (colIndex < WIDE_COLS) return 0x00;
-    int textCol = colIndex - WIDE_COLS;
-    if (textCol >= greetingLen(msg)) return 0x00;
-    return msg == 0 ? MESSAGE_COLS[textCol] : getLovesColumn(textCol);
-}
-
 // --- STATIC "GO" GENERATOR ---
 constexpr MatrixFrame makeGoFrame() {
     uint8_t cols[12] = {0}; 
@@ -189,174 +142,6 @@ constexpr MatrixFrame makeGoFrame() {
     return frame;
 }
 constexpr MatrixFrame FRAME_GO = makeGoFrame();
-
-// --- MAKEY, the Maker Faire robot (Button C) ---
-// Each byte is one column (left to right), bit 0 = top row.
-// MAKEY_WITH_M: 1 = body drawn as an "M" under the shoulder bar, 0 = solid body.
-#define MAKEY_WITH_M 1
-
-#if MAKEY_WITH_M
-
-// Standing
-//   ....XXXX....
-//   ...X.XX.X...
-//   .XXXXXXXXXX.
-//   .X.XX..XX.X.
-//   .X.X.XX.X.X.
-//   .X.X....X.X.
-//   ....X..X....
-//   ...XX..XX...
-constexpr uint8_t MAKEY_STAND[12] = { 0x00, 0x3C, 0x04, 0xBE, 0xCD, 0x17, 0x17, 0xCD, 0xBE, 0x04, 0x3C, 0x00 };
-
-// Blinking
-//   ....XXXX....
-//   ...XXXXXX...
-//   .XXXXXXXXXX.
-//   .X.XX..XX.X.
-//   .X.X.XX.X.X.
-//   .X.X....X.X.
-//   ....X..X....
-//   ...XX..XX...
-constexpr uint8_t MAKEY_BLINK[12] = { 0x00, 0x3C, 0x04, 0xBE, 0xCF, 0x17, 0x17, 0xCF, 0xBE, 0x04, 0x3C, 0x00 };
-
-// Walking stride (alternates with standing)
-//   ....XXXX....
-//   ...X.XX.X...
-//   .XXXXXXXXXX.
-//   .X.XX..XX.X.
-//   .X.X.XX.X.X.
-//   .X.X....X.X.
-//   ...X....X...
-//   ..XX....XX..
-constexpr uint8_t MAKEY_STRIDE[12] = { 0x00, 0x3C, 0x84, 0xFE, 0x0D, 0x17, 0x17, 0x0D, 0xFE, 0x84, 0x3C, 0x00 };
-
-// Waving, arm up
-//   ....XXXX..X.
-//   ...X.XX.X.X.
-//   .XXXXXXXXXX.
-//   .X.XX..XX...
-//   .X.X.XX.X...
-//   .X.X....X...
-//   ....X..X....
-//   ...XX..XX...
-constexpr uint8_t MAKEY_WAVE_A[12] = { 0x00, 0x3C, 0x04, 0xBE, 0xCD, 0x17, 0x17, 0xCD, 0xBE, 0x04, 0x07, 0x00 };
-
-// Waving, arm out
-//   ....XXXX...X
-//   ...X.XX.X.X.
-//   .XXXXXXXXXX.
-//   .X.XX..XX...
-//   .X.X.XX.X...
-//   .X.X....X...
-//   ....X..X....
-//   ...XX..XX...
-constexpr uint8_t MAKEY_WAVE_B[12] = { 0x00, 0x3C, 0x04, 0xBE, 0xCD, 0x17, 0x17, 0xCD, 0xBE, 0x04, 0x06, 0x01 };
-
-// Cheering, both arms up
-//   .X..XXXX..X.
-//   .X.X.XX.X.X.
-//   .XXXXXXXXXX.
-//   ...XX..XX...
-//   ...X.XX.X...
-//   ...X....X...
-//   ....X..X....
-//   ...XX..XX...
-constexpr uint8_t MAKEY_CHEER[12] = { 0x00, 0x07, 0x04, 0xBE, 0xCD, 0x17, 0x17, 0xCD, 0xBE, 0x04, 0x07, 0x00 };
-
-#else
-
-// Standing
-//   ....XXXX....
-//   ...X.XX.X...
-//   .XXXXXXXXXX.
-//   .X.XX..XX.X.
-//   .X.XXXXXX.X.
-//   .X.XXXXXX.X.
-//   ....X..X....
-//   ...XX..XX...
-constexpr uint8_t MAKEY_STAND[12] = { 0x00, 0x3C, 0x04, 0xBE, 0xFD, 0x37, 0x37, 0xFD, 0xBE, 0x04, 0x3C, 0x00 };
-
-// Blinking
-//   ....XXXX....
-//   ...XXXXXX...
-//   .XXXXXXXXXX.
-//   .X.XX..XX.X.
-//   .X.XXXXXX.X.
-//   .X.XXXXXX.X.
-//   ....X..X....
-//   ...XX..XX...
-constexpr uint8_t MAKEY_BLINK[12] = { 0x00, 0x3C, 0x04, 0xBE, 0xFF, 0x37, 0x37, 0xFF, 0xBE, 0x04, 0x3C, 0x00 };
-
-// Walking stride (alternates with standing)
-//   ....XXXX....
-//   ...X.XX.X...
-//   .XXXXXXXXXX.
-//   .X.XX..XX.X.
-//   .X.XXXXXX.X.
-//   .X.XXXXXX.X.
-//   ...X....X...
-//   ..XX....XX..
-constexpr uint8_t MAKEY_STRIDE[12] = { 0x00, 0x3C, 0x84, 0xFE, 0x3D, 0x37, 0x37, 0x3D, 0xFE, 0x84, 0x3C, 0x00 };
-
-// Waving, arm up
-//   ....XXXX..X.
-//   ...X.XX.X.X.
-//   .XXXXXXXXXX.
-//   .X.XX..XX...
-//   .X.XXXXXX...
-//   .X.XXXXXX...
-//   ....X..X....
-//   ...XX..XX...
-constexpr uint8_t MAKEY_WAVE_A[12] = { 0x00, 0x3C, 0x04, 0xBE, 0xFD, 0x37, 0x37, 0xFD, 0xBE, 0x04, 0x07, 0x00 };
-
-// Waving, arm out
-//   ....XXXX...X
-//   ...X.XX.X.X.
-//   .XXXXXXXXXX.
-//   .X.XX..XX...
-//   .X.XXXXXX...
-//   .X.XXXXXX...
-//   ....X..X....
-//   ...XX..XX...
-constexpr uint8_t MAKEY_WAVE_B[12] = { 0x00, 0x3C, 0x04, 0xBE, 0xFD, 0x37, 0x37, 0xFD, 0xBE, 0x04, 0x06, 0x01 };
-
-// Cheering, both arms up
-//   .X..XXXX..X.
-//   .X.X.XX.X.X.
-//   .XXXXXXXXXX.
-//   ...XX..XX...
-//   ...XXXXXX...
-//   ...XXXXXX...
-//   ....X..X....
-//   ...XX..XX...
-constexpr uint8_t MAKEY_CHEER[12] = { 0x00, 0x07, 0x04, 0xBE, 0xFD, 0x37, 0x37, 0xFD, 0xBE, 0x04, 0x07, 0x00 };
-
-#endif
-
-// "你好" (Hello) shown on the two matrices Makey is not on
-// 你 (ni)
-//   ..X..X...
-//   .X..X....
-//   XX.XXXXXX
-//   .X.X....X
-//   .X...X...
-//   .X.X.X.X.
-//   .X.X.X.X.
-//   .X..XX...
-constexpr uint8_t GLYPH_NI[9] = { 0x04, 0xFE, 0x01, 0x6C, 0x86, 0xF5, 0x04, 0x64, 0x0C };
-
-// 好 (hao)
-//   .X.......
-//   .X...XXXX
-//   XXXX...X.
-//   X..X..X..
-//   X.X..XXXX
-//   .X....X..
-//   .XX...X..
-//   X..X.XX..
-constexpr uint8_t GLYPH_HAO[9] = { 0x9C, 0x67, 0x54, 0x8C, 0x00, 0x92, 0xFA, 0x16, 0x12 };
-
-constexpr unsigned long SIDE_HELLO_MS = 6000;   // how long 你好 shows between Shenzhen scrolls
 
 // --- STANDARD TEMPERATURE FONT ---
 constexpr uint8_t FONT_5x8[10][5] = {
@@ -393,6 +178,10 @@ constexpr uint32_t NUMBERS_0_TO_50[51][4] = {
     GEN_FRAME(40), GEN_FRAME(41), GEN_FRAME(42), GEN_FRAME(43), GEN_FRAME(44), GEN_FRAME(45), GEN_FRAME(46), GEN_FRAME(47), GEN_FRAME(48), GEN_FRAME(49), GEN_FRAME(50)
 };
 
+#include "christmas_messages.h"   // uses getCharCol() above
+
+xmas::Note carolNext = {0, 0};   // read ahead: how long a note rings depends on the next one
+
 ModulinoLEDMatrix matrix_1;
 ModulinoLEDMatrix matrix_2(0x40);
 ModulinoLEDMatrix matrix_3(0x41);
@@ -403,15 +192,19 @@ ModulinoVibro vibro;
 ModulinoBuzzer buzzer;
 
 float celsius = 0;
-int matrix2_mode = 0; // 0 = Arduino logo, 3 = Greeting scroll (all matrices), 4 = Makey (all matrices)
+int matrix2_mode = 0; // 0 = Arduino logo, 3 = Christmas messages (all matrices), 4 = Christmas animations (all matrices)
 
 // Physical left-to-right order of the matrices for the wide scroll
 ModulinoLEDMatrix* const WIDE_PANELS[3] = { &matrix_1, &matrix_2, &matrix_3 };
 
 // Sends a 36-column canvas to the 3 matrices, left to right
-void showCanvas(const uint8_t* c) {
+void showCanvas(const xmas::Canvas& c) {
   for (int p = 0; p < 3; p++) {
-    const uint8_t* m = c + p * 12;
+    uint8_t m[12];
+    memcpy(m, c.col + p * 12, 12);
+    // The matrix takes a frame that begins with one of these words as a command: "CF"
+    // rewrites its I2C address and "DIE" jumps to the bootloader. Drop one pixel then.
+    if (!memcmp(m, "CF", 2) || !memcmp(m, "DIE", 3) || !memcmp(m, "MON", 3) || !memcmp(m, "GS4", 3)) m[1] &= m[1] - 1;
     uint32_t frame[4];
     frame[0] = ((uint32_t)m[0] << 24) | ((uint32_t)m[1] << 16) | ((uint32_t)m[2] << 8) | m[3];
     frame[1] = ((uint32_t)m[4] << 24) | ((uint32_t)m[5] << 16) | ((uint32_t)m[6] << 8) | m[7];
@@ -421,112 +214,121 @@ void showCanvas(const uint8_t* c) {
   }
 }
 
-void showJunctionFrame(int offset) {
-  uint8_t c[36];
-  for (int i = 0; i < 36; i++) { c[i] = getJunctionColumn(greetingMsg, offset + i); }
+// --- CHRISTMAS MESSAGES ---
+void messagesUpdate() {
+  xmas::Canvas c(xmas::WIDE_W);
+  bool visible = xmas::drawMessage(c, xmas::MESSAGES[messageIndex], messageStep++);
   showCanvas(c);
+  if (!visible) {
+    messageStep = 0;
+    messageIndex = (messageIndex + 1) % xmas::MESSAGE_COUNT;
+  }
 }
 
-// --- MAKEY ANIMATION ---
-const uint8_t* makeySprite = MAKEY_STAND;   // Makey's current pose
-
-// Draws Makey at makeyX. The other two matrices show 你好, or 深圳制汇节 scrolling
-// through them (left to right, skipping Makey); they stay dark while Makey walks.
-void drawMakeyScene() {
-  uint8_t c[36] = {0};
-  if (makeyAction != MK_WALK) {
-    int makeyPanel = makeyX / 12;
-    int side[2], n = 0;
-    for (int p = 0; p < 3; p++) if (p != makeyPanel) side[n++] = p;
-    if (sideScroll < 0) {
-      for (int i = 0; i < 9; i++) {
-        c[side[0] * 12 + 1 + i] = GLYPH_NI[i];
-        c[side[1] * 12 + 1 + i] = GLYPH_HAO[i];
-      }
-    } else {
-      for (int v = 0; v < 24; v++) {
-        int t = sideScroll + v - 24;   // text enters from the right
-        c[side[v / 12] * 12 + v % 12] = (t >= 0 && t < SHENZHEN_LEN) ? SHENZHEN_COLS[t] : 0x00;
-      }
-    }
+// --- CHRISTMAS ANIMATIONS ---
+// Picks the next show at random: a scene that travels across the 3 matrices, or three
+// different tiles, one on each matrix
+void nextShow() {
+  showFrame = 0;
+  showSeed = random(65536);
+  int previous = showScene;
+  if (random(2)) {
+    do { showScene = random(xmas::SCENE_COUNT); } while (showScene == previous);
+    return;
   }
-  for (int i = 0; i < 12; i++) {
-    int col = makeyX + i;
-    if (col >= 0 && col < 36) c[col] |= makeySprite[i];
+  showScene = -1;
+  showTiles[0] = random(xmas::TILE_COUNT);
+  do { showTiles[1] = random(xmas::TILE_COUNT); } while (showTiles[1] == showTiles[0]);
+  do { showTiles[2] = random(xmas::TILE_COUNT); } while (showTiles[2] == showTiles[0] || showTiles[2] == showTiles[1]);
+}
+
+// Called every ANIM_FRAME_MS while in animations mode
+void animationsUpdate() {
+  int length = showScene < 0 ? xmas::TILE_FRAMES : xmas::SCENES[showScene].frames;
+  if (showFrame >= length) nextShow();
+
+  xmas::Canvas c(xmas::WIDE_W);
+  if (showScene >= 0) {
+    xmas::SCENES[showScene].draw(c, showFrame, showSeed);
+  } else {
+    for (int p = 0; p < 3; p++) xmas::tileOn(c, p, xmas::TILES[showTiles[p]], showFrame, showSeed + p);
   }
   showCanvas(c);
+  showFrame++;
 }
 
-// Back to standing still, and pick when the next action starts
-void makeyFinish() {
-  makeyAction = MK_IDLE;
-  makeySprite = MAKEY_STAND;
-  makeyNextActionTime = millis() + random(2500, 6000);
+void startAnimations() {
+  randomSeed(micros());
+  matrix2_mode = 4;
+  nextShow();
+  lastAnimTime = millis() - xmas::ANIM_FRAME_MS;   // draw the first frame right away
 }
 
-void makeyStartAction() {
-  makeyTick = 0;
-  long r = random(100);
-  if (r < 30)      makeyAction = MK_BLINK;
-  else if (r < 60) makeyAction = MK_WAVE;
-  else if (r < 90 && sideScroll < 0) {
-    // Walk to one of the other two matrices (not while 深圳制汇节 is scrolling)
-    makeyAction = MK_WALK;
-    int panel = makeyX / 12;
-    makeyTargetX = ((panel + 1 + random(2)) % 3) * 12;
-  }
-  else             makeyAction = MK_CHEER;
+// --- CAROL PLAYER ---
+void sendNote(uint16_t freq, unsigned long ms) {
+  delayMicroseconds(BUS_QUIET_US);
+  buzzer.tone(freq, ms);
+  delayMicroseconds(BUS_QUIET_US);
 }
 
-// Starts Makey standing on the middle matrix
-void makeyBegin() {
-  makeyX = 12;
-  makeyAction = MK_IDLE;
-  makeySprite = MAKEY_STAND;
-  makeyNextActionTime = millis() + 2000;
-  sideScroll = -1;
-  sideNextScrollTime = millis() + SIDE_HELLO_MS;
-  drawMakeyScene();
+// Plays one of the carols, a different one from the last
+void startCarol() {
+  int previous = carolIndex;
+  do { carolIndex = random(xmas::CAROL_COUNT); } while (carolIndex == previous);
+  carolPos = xmas::CAROLS[carolIndex].melody;
+  carolHasNext = xmas::readNote(carolPos, xmas::CAROLS[carolIndex].bpm, carolNext);
+  soundFreq = 0;
+  nextNoteAt = millis();
+  carolPlaying = true;
 }
 
-// Called on every fast-timer tick (scrollSpeed ms) while in Makey mode
-void makeyUpdate() {
-  makeyTick++;
-  switch (makeyAction) {
-    case MK_IDLE:
-      if ((long)(millis() - makeyNextActionTime) >= 0) makeyStartAction();
-      break;
-    case MK_BLINK:
-      makeySprite = MAKEY_BLINK;
-      if (makeyTick >= 3) makeyFinish();
-      break;
-    case MK_WAVE:
-      makeySprite = ((makeyTick / 4) % 2) ? MAKEY_WAVE_B : MAKEY_WAVE_A;
-      if (makeyTick >= 25) makeyFinish();
-      break;
-    case MK_CHEER:
-      makeySprite = ((makeyTick / 5) % 2) ? MAKEY_STAND : MAKEY_CHEER;
-      if (makeyTick >= 30) makeyFinish();
-      break;
-    case MK_WALK:
-      if (makeyTick % 2 == 0) makeyX += (makeyTargetX > makeyX) ? 1 : -1;   // one column every 2 ticks
-      makeySprite = ((makeyX / 3) % 2) ? MAKEY_STRIDE : MAKEY_STAND;
-      if (makeyX == makeyTargetX) {
-        makeyFinish();
-        sideNextScrollTime = millis() + SIDE_HELLO_MS;   // say 你好 first on arrival
-      }
-      break;
+void stopCarol() {
+  if (!carolPlaying) return;
+  carolPlaying = false;
+  soundFreq = 0;
+  buzzer.noTone();
+}
+
+// Starts the next note when it is time, and keeps sending the one that sounds: while the
+// matrices are being drawn the buzzer sometimes goes quiet in the middle of a note, and
+// sending the note again makes it sound at once.
+void updateCarol() {
+  if (!carolPlaying) return;
+  unsigned long now = millis();
+
+  if ((long)(now - nextNoteAt) >= 0) {
+    if (!carolHasNext) { stopCarol(); return; }
+    unsigned long ms = carolNext.ms;
+    soundFreq = carolNext.freq;
+    carolHasNext = xmas::readNote(carolPos, xmas::CAROLS[carolIndex].bpm, carolNext);
+    uint16_t next = carolHasNext ? carolNext.freq : 0;
+    unsigned long length = ms;
+    if (next && next == soundFreq) length = ms - min((unsigned long)REPEAT_GAP_MS, ms / 4);
+    else if (next)                 length = ms + OVERLAP_MS;
+    soundSent = now;
+    soundEnd = nextNoteAt + length;
+    nextNoteAt += ms;   // from the planned time, so delays never add up
+    if (soundFreq && (long)(soundEnd - now) > 0) sendNote(soundFreq, soundEnd - now);
+    return;
   }
 
-  // Side matrices: 你好 for a while, then one pass of 深圳制汇节
-  if (sideScroll < 0) {
-    if ((long)(millis() - sideNextScrollTime) >= 0 && makeyAction != MK_WALK) sideScroll = 0;
-  } else if (++sideScroll > 24 + SHENZHEN_LEN) {
-    sideScroll = -1;
-    sideNextScrollTime = millis() + SIDE_HELLO_MS;
-  }
+  if (!soundFreq || now - soundSent < NOTE_REFRESH_MS || (long)(soundEnd - now) < 5) return;
+  soundSent = now;
+  sendNote(soundFreq, soundEnd - now);
+}
 
-  drawMakeyScene();
+// --- BUTTONS ---
+// A change counts once two readings in a row agree, so a bad reading while the bus is
+// busy never looks like a press or a release
+void pollButtons() {
+  if (millis() - lastButtonPoll < BUTTON_POLL_MS) return;
+  lastButtonPoll = millis();
+  buttons.update();
+  for (int i = 0; i < 3; i++) {
+    bool raw = buttons.isPressed(i);
+    if (raw == rawState[i]) buttonState[i] = raw;
+    rawState[i] = raw;
+  }
 }
 
 void updateVibration() {
@@ -574,13 +376,15 @@ void setup() {
 
 void loop() {
   updateVibration();
+  updateCarol();
 
   // --- BUTTON CONTROL LOGIC ---
-  buttons.update();
+  pollButtons();
 
   // Button A (Arduino Logo) Edge Detection
-  bool stateA = buttons.isPressed(0);
+  bool stateA = buttonState[0];
   if (stateA && !lastStateA) {
+    stopCarol();
     pendingVibrations = 1;
     buzzer.tone(BEEP_A_HZ, BEEP_MS);
     if (matrix2_mode >= 3) { lastThermoTime = 0; matrix_1.clear(); } // Restore temperature on matrix 1 right away
@@ -589,31 +393,42 @@ void loop() {
   }
   lastStateA = stateA;
 
-  // Button B (Greeting Scroll) Edge Detection
-  bool stateB = buttons.isPressed(1);
+  // Button B (Christmas Messages) Edge Detection
+  bool stateB = buttonState[1];
   if (stateB && !lastStateB) {
-    // Wide scroll across the 3 matrices: "来打个招呼！", then "ARDUINO ♥ 深圳制汇节", and so on
+    // Messages scroll across the 3 matrices, one after another. Press again to skip to the next one
+    stopCarol();
     pendingVibrations = 2;
     buzzer.tone(BEEP_B_HZ, BEEP_MS);
+    messageIndex = matrix2_mode == 3 ? (messageIndex + 1) % xmas::MESSAGE_COUNT : 0;
+    messageStep = 0;
     matrix2_mode = 3;
-    junctionScrollCol = 0;
-    greetingMsg = 0;
     matrix_1.clear();
     matrix_2.clear();
     matrix_3.clear();
   }
   lastStateB = stateB;
 
-  // Button C (Makey) Edge Detection
-  bool stateC = buttons.isPressed(2);
+  // Button C (Christmas Animations) Hold & Edge Detection
+  bool stateC = buttonState[2];
   if (stateC && !lastStateC) {
-    // Makey lives on all 3 matrices: blinks, waves, cheers and walks around,
-    // with 你好 / 深圳制汇节 on the matrices it is not standing on
+    btnCPressStart = millis();
+    btnCHandledLong = false;
+  }
+  if (stateC && !btnCHandledLong && millis() - btnCPressStart >= LONG_PRESS_MS) {
+    // Long press: animations with a random carol
+    btnCHandledLong = true;
+    pendingVibrations = 3;
+    stopCarol();
+    startAnimations();
+    startCarol();
+  }
+  if (!stateC && lastStateC && !btnCHandledLong) {
+    // Short press: animations without music. Press again for another one
+    stopCarol();
     pendingVibrations = 3;
     buzzer.tone(BEEP_C_HZ, BEEP_MS);
-    randomSeed(micros());
-    matrix2_mode = 4;
-    makeyBegin();
+    startAnimations();
   }
   lastStateC = stateC;
 
@@ -688,20 +503,14 @@ void loop() {
   // --- NORMAL ANIMATION TIERS ---
   else {
     
-    // --- TIER 1: FAST TIMER (Greeting Wide Scroll + Makey Animation) ---
-    if (millis() - lastScrollTime >= scrollSpeed) {
+    // --- TIER 1: FAST TIMER (Christmas Messages & Animations) ---
+    if (matrix2_mode == 3 && millis() - lastScrollTime >= (unsigned long)scrollSpeed) {
       lastScrollTime = millis();
-
-      if (matrix2_mode == 3) {
-        showJunctionFrame(junctionScrollCol);
-        junctionScrollCol++;
-        if (junctionScrollCol >= greetingFrames(greetingMsg)) {
-          junctionScrollCol = 0;
-          greetingMsg = 1 - greetingMsg;   // next pass shows the other message
-        }
-      }
-
-      if (matrix2_mode == 4) makeyUpdate();
+      messagesUpdate();
+    }
+    if (matrix2_mode == 4 && millis() - lastAnimTime >= xmas::ANIM_FRAME_MS) {
+      lastAnimTime = millis();
+      animationsUpdate();
     }
 
     // --- TIER 2: MEDIUM TIMER (IR Sensor & Heatwave) ---
@@ -732,10 +541,11 @@ void loop() {
   }
 
   // --- TIER 3: SLOW TIMER (Thermometer) ---
-  if (millis() - lastThermoTime >= 2000) {
+  // Not while the messages or animations run: reading it would hold up the music
+  if (matrix2_mode < 3 && millis() - lastThermoTime >= 2000) {
     lastThermoTime = millis(); 
     celsius = thermo.getTemperature();
-    if (!isCountdownActive && !isGoBlinkingActive && matrix2_mode < 3) {
+    if (!isCountdownActive && !isGoBlinkingActive) {
       int tempIdx = int(celsius);
       if (tempIdx >= 0 && tempIdx <= 50) {
         matrix_1.setFrame(NUMBERS_0_TO_50[tempIdx]);

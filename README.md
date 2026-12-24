@@ -2,11 +2,11 @@
   <img src="images/modulino_hat.webp" alt="Cartoon figure wearing the Arduino Modulino Hat" width="400">
 </p>
 
-# Arduino Modulino Hat: Maker Faire Shenzhen 2026
+# Arduino Modulino Hat: Red Christmas Hat 🎄
 
-A wearable hat built on an **Arduino Nano R4** and **Modulino** modules. Three LED matrices across the front show the temperature, a light wave, scrolling Chinese greetings, and Makey, the Maker Faire robot, who walks between the matrices and says hi.
+A wearable hat built on an **Arduino Nano R4** and **Modulino** modules. Three LED matrices across the front show the temperature, a light wave, scrolling Christmas messages in Spanish, and Christmas animations that travel from matrix to matrix while the buzzer plays carols.
 
-This is the `jcarolinares/maker-faire-shenzhen-26` edition of the hat.
+This is the `red-christmas-hat` edition of the hat. The animations and carols come from the [Smart Christmas Tree with the Arduino UNO Q](https://github.com/jcarolinares/Christmas-Tree-Arduino-UNO-Q), adapted from its 15 matrices to the 3 on the hat.
 
 ## Hardware
 
@@ -18,53 +18,48 @@ This is the `jcarolinares/maker-faire-shenzhen-26` edition of the hat.
 | Modulino Thermo | Temperature on the left matrix |
 | Modulino Light | Its infrared reading drives the light wave on the right matrix |
 | Modulino Vibro | Vibration pulses so you can feel button presses |
-| Modulino Buzzer | A short beep on each button press |
+| Modulino Buzzer | Button beeps and Christmas carols |
 
-All modules connect over the Qwiic / I²C bus. Order the matrices left to right as above, because the scrolling text and Makey's walk run across them in that order.
+All modules connect over the Qwiic / I²C bus. Order the matrices left to right as above, because the messages and the travelling animations run across them in that order.
 
 ## Using the hat
 
-When you power it on, the hat vibrates **3 times** and starts in the default mode.
+When you power it on, the hat vibrates **3 times** and starts in the classic mode.
 
-Each button press gives a beep and some vibration pulses, so you know it registered without looking at the display (the hat is on your head):
+| Button | Press | Hold (0.7 s) |
+|---|---|---|
+| **A** | Classic: temperature, logo and light wave | |
+| **B** | Christmas messages. Press again to skip to the next one | |
+| **C** | Random animations. Press again for another one | Random animations with a random carol |
 
-| Button | Beep | Vibration | Mode |
-|---|---|---|---|
-| **A** | low (880 Hz) | 1 pulse | Default |
-| **B** | mid (1320 Hz) | 2 pulses | Greeting scroll |
-| **C** | high (1760 Hz) | 3 pulses | Makey |
+A press gives a beep (low for A, mid for B, high for C) and 1, 2 or 3 vibration pulses. Holding C vibrates 3 times and starts the carol instead of the beep. The carol plays once and the animations carry on; any button press stops it.
 
-### A: Default
+### A: Classic
 
 | Left matrix | Middle matrix | Right matrix |
 |---|---|---|
 | Temperature in °C (0–50), updated every 2 s | Arduino ∞ logo | Light wave. The higher the infrared light, the taller the wave |
 
-Press A at any time to come back here.
+### B: Christmas messages
 
-### B: Greeting scroll
+They scroll across the three matrices one after another, each followed by a small picture:
 
-Two messages scroll across all three matrices, taking turns:
+1. **Feliz Navidad** (a tree)
+2. **Con mi burrito sabanero voy camino de Belén** (a donkey)
+3. **Deja algo de turrón** (a gift)
+4. **Próspero año nuevo** (a star)
+5. **Tuki Tuki Tuki Tuki** (a bell)
 
-1. **来打个招呼！** ("Come to say hi!")
-2. **ARDUINO ♥ 深圳制汇节** ("Arduino loves Maker Faire Shenzhen")
+### C: Christmas animations
 
-Pressing B always starts with message 1. The Chinese characters are hand-drawn 8×8 glyphs, so they're simplified to fit the matrix.
+Each show is picked at random, and is one of these two kinds:
 
-### C: Makey
+- **A scene across the three matrices:** Santa's sleigh ride, the donkey's journey to Belén, the Three Wise Kings, the star of wonder, a snowy village, a snowstorm, a garland or twinkling lights.
+- **Three different small animations, one on each matrix,** out of 21: tree ball, baubles, Santa flying, snowflake, snowfall, house, tree, star, bell, candy cane, gift, snowman, candles, stocking, reindeer, gingerbread man, string of lights, Santa's face, "Ho ho ho!", fireplace and donkey.
 
-Makey, the Maker Faire robot, appears on the middle matrix and comes to life. Every 2.5–6 seconds it does something at random:
+### Carols
 
-| Action | Chance | What you see |
-|---|---|---|
-| Blink | 30% | Eyes close briefly |
-| Wave | 30% | Right arm waves back and forth |
-| Walk | 30% | Walks to one of the other matrices, legs striding |
-| Cheer | 10% | Both arms up, bouncing |
-
-The two matrices Makey is not standing on show **你好** ("Hello"). Every 6 seconds, **深圳制汇节** (Maker Faire Shenzhen) scrolls across them. They go dark while Makey walks and come back when it arrives.
-
-Modes B and C use all three matrices, so the temperature and the light wave pause until you press A.
+Jingle Bells, Silent Night, We Wish You a Merry Christmas, Deck the Halls, O Christmas Tree, Joy to the World, O Come All Ye Faithful and Carol of the Bells.
 
 ## Uploading the sketch
 
@@ -80,20 +75,16 @@ You can also open `arduino_modulino_hat/arduino_modulino_hat.ino` in the Arduino
 
 ## Customising
 
-All the settings are near the top of `arduino_modulino_hat.ino`:
-
 | What | Where |
 |---|---|
-| Makey's body: an "M" or solid | `#define MAKEY_WITH_M` (1 = M, 0 = solid) |
-| Makey's poses | `MAKEY_STAND`, `MAKEY_BLINK`, `MAKEY_STRIDE`, `MAKEY_WAVE_A/B`, `MAKEY_CHEER`. Each comment shows the pixel art |
-| Odds and timing of Makey's actions | `makeyStartAction()` and `makeyUpdate()` |
-| Time between 深圳制汇节 passes in mode C | `SIDE_HELLO_MS` |
-| Greeting messages | `MESSAGE_COLS` (message 1), `LOVES_WORD`, `GLYPH_HEART`, `SHENZHEN_COLS` (message 2) |
-| Scroll / animation speed | `scrollSpeed` (ms per step) |
-| Beep pitch and length | `BEEP_A_HZ`, `BEEP_B_HZ`, `BEEP_C_HZ`, `BEEP_MS` |
-| Number of vibration pulses at power-on | `STARTUP_VIBRATIONS` |
-
-Bitmaps use one byte per column, left to right, with bit 0 as the top row. The ASCII art in the comments next to each array shows what it looks like.
+| Messages and their pictures | `MESSAGES` in `christmas_messages.h`. Write plain Spanish: ñ, accents, ¡! and ¿? work |
+| Animations | `christmas_animations.h`. Add a function and list it in `TILES` (one matrix) or `SCENES` (all three) |
+| Length of each show | `TILE_FRAMES`, and the frame count next to each scene in `SCENES` (10 frames = 1 s) |
+| Carols | `CAROLS` in `christmas_carols.h`, written as notes (`E5:2` = E, octave 5, 2 beats) |
+| Message speed | `scrollSpeed` in the `.ino` (ms per column) |
+| How long a long press is | `LONG_PRESS_MS` in the `.ino` |
+| Beep pitch and length | `BEEP_A_HZ`, `BEEP_B_HZ`, `BEEP_C_HZ`, `BEEP_MS` in the `.ino` |
+| Number of vibration pulses at power-on | `STARTUP_VIBRATIONS` in the `.ino` |
 
 ## Other editions
 
@@ -101,4 +92,9 @@ Each event has its own branch:
 
 - `jcarolinares/junction26`: Junction 2026
 - `jcarolinares/vietnamwintershool`: Winter Bootcamp 2026, Physical Edge AI (Qualcomm / Arduino / FPT logo spin)
-- `jcarolinares/maker-faire-shenzhen-26`: this one
+- `jcarolinares/maker-faire-shenzhen-26`: Maker Faire Shenzhen 2026
+- `red-christmas-hat`: this one
+
+## Credits
+
+Animations and carols from the [Smart Christmas Tree](https://github.com/jcarolinares/Christmas-Tree-Arduino-UNO-Q) by Julián Caro Linares, licensed under CC BY-SA 4.0. The carols are traditional melodies in the public domain.
