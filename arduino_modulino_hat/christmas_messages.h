@@ -94,6 +94,7 @@ const Message MESSAGES[] = {
   { "Hala Madrid", ball },
   { "Bebé a bordo", pram },
   { "Feliz 2027", fireworks },
+  { "Aupa Deportivo Guadalajara", ball },
 };
 constexpr int MESSAGE_COUNT = sizeof(MESSAGES) / sizeof(MESSAGES[0]);
 constexpr int PICTURE_GAP = 4;   // columns between the text and its picture
@@ -217,6 +218,19 @@ inline int drawText(Canvas& c, const char* text, int x) {
     x++;
   }
   return x;
+}
+
+// Between messages: a few blinking stars and slow snow, so the hat does not look switched off
+constexpr int QUIET_FLAKES = 9;
+
+inline void quietNight(Canvas& c, int t, uint32_t seed) {
+  static const int8_t SWAY[4] = { 0, 1, 0, -1 };
+  for (int p = 0; p < PANELS; p++) tileOn(c, p, night, t, seed * PANELS + p);
+  for (int i = 0; i < QUIET_FLAKES; i++) {
+    int speed = 3 + rnd(seed, i, 1) % 3;
+    int y = (t / speed + rnd(seed, i, 2) % 9) % 9;
+    c.set(i * WIDE_W / QUIET_FLAKES + rnd(seed, i, 3) % 4 + SWAY[(t / 8 + i) % 4], y);   // spread over the hat
+  }
 }
 
 // Draws frame number `step` of a message: it enters from the right and leaves on the left.

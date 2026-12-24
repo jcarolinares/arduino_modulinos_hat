@@ -35,7 +35,7 @@ int messageIndex = -1;        // which message is scrolling
 uint32_t messagesShown = 0;   // one bit per message already shown in this round
 // A random wait between one message and the next, so they are not overwhelming
 constexpr unsigned long MESSAGE_WAIT_MIN_MS = 10000;
-constexpr unsigned long MESSAGE_WAIT_MAX_MS = 180000;
+constexpr unsigned long MESSAGE_WAIT_MAX_MS = 120000;
 bool messageWaiting = false;
 unsigned long messageWaitStart = 0;
 unsigned long messageWait = 0;
@@ -237,10 +237,9 @@ void nextMessage() {
 void messagesUpdate() {
   xmas::Canvas c(xmas::WIDE_W);
   if (messageWaiting) {
-    // A few stars blink meanwhile, so the hat does not look switched off
     unsigned long waited = millis() - messageWaitStart;
     if (waited < messageWait) {
-      for (int p = 0; p < 3; p++) xmas::tileOn(c, p, xmas::night, waited / xmas::ANIM_FRAME_MS, messageIndex * 3 + p);
+      xmas::quietNight(c, waited / xmas::ANIM_FRAME_MS, messageIndex);
       showCanvas(c);
       return;
     }
