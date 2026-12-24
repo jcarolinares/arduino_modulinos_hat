@@ -4,7 +4,7 @@
 
 # Arduino Modulino Hat: Red Christmas Hat 🎄
 
-A wearable hat built on an **Arduino Nano R4** and **Modulino** modules. Three LED matrices across the front show the temperature, a light wave, scrolling Christmas messages in Spanish, and Christmas animations that travel from matrix to matrix while the buzzer plays carols.
+A wearable hat built on an **Arduino Nano R4** and **Modulino** modules. Three LED matrices across the front show the temperature, a light wave, scrolling Christmas messages in several languages, and Christmas animations that travel from matrix to matrix while the buzzer plays carols.
 
 This is the `red-christmas-hat` edition of the hat. The animations and carols come from the [Smart Christmas Tree with the Arduino UNO Q](https://github.com/jcarolinares/Christmas-Tree-Arduino-UNO-Q), adapted from its 15 matrices to the 3 on the hat.
 
@@ -42,13 +42,20 @@ A press gives a beep (low for A, mid for B, high for C) and 1, 2 or 3 vibration 
 
 ### B: Christmas messages
 
-They scroll across the three matrices one after another, each followed by a small picture:
+They scroll across the three matrices in random order, each followed by a small picture. All of them show once before any repeats:
 
-1. **Feliz Navidad** (a tree)
-2. **Con mi burrito sabanero voy camino de Belén** (a donkey)
-3. **Deja algo de turrón** (a gift)
-4. **Próspero año nuevo** (a star)
-5. **Tuki Tuki Tuki Tuki** (a bell)
+- **Feliz Navidad** (a tree)
+- **Con mi burrito sabanero voy camino de Belén** (a donkey)
+- **Deja algo de turrón** (a gift)
+- **Próspero año nuevo** (a star)
+- **Tuki Tuki Tuki Tuki** (a bell)
+- **Bienvenida Lola** (a heart)
+- **Hay tiempo para comer** (a gingerbread man)
+- **Beben y beben y vuelven a beber** (a fish)
+- **Buon natale a tutti** (Santa's face)
+- **Joyeux noël** (a snowman)
+- **圣诞快乐**, "Merry Christmas" in Chinese (candles)
+- **Hala Madrid** (a tree ball)
 
 ### C: Christmas animations
 
@@ -77,7 +84,7 @@ You can also open `arduino_modulino_hat/arduino_modulino_hat.ino` in the Arduino
 
 | What | Where |
 |---|---|
-| Messages and their pictures | `MESSAGES` in `christmas_messages.h`. Write plain Spanish: ñ, accents, ¡! and ¿? work |
+| Messages and their pictures | `MESSAGES` in `christmas_messages.h`. Plain text: ñ, accents, ¡! and ¿? work. Each Chinese character needs its drawing in `CHINESE` |
 | Animations | `christmas_animations.h`. Add a function and list it in `TILES` (one matrix) or `SCENES` (all three) |
 | Length of each show | `TILE_FRAMES`, and the frame count next to each scene in `SCENES` (10 frames = 1 s) |
 | Carols | `CAROLS` in `christmas_carols.h`, written as notes (`E5:2` = E, octave 5, 2 beats) |

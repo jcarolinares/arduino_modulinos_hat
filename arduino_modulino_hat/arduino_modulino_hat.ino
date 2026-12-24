@@ -31,7 +31,8 @@ bool btnCHandledLong = false;
 
 // --- CHRISTMAS MESSAGES (Button B) STATE ---
 int messageStep = 0;          // scroll position of the message
-int messageIndex = 0;         // which message is scrolling
+int messageIndex = -1;        // which message is scrolling
+uint32_t messagesShown = 0;   // one bit per message already shown in this round
 
 // --- CHRISTMAS ANIMATIONS (Button C) STATE ---
 unsigned long lastAnimTime = 0;
@@ -215,14 +216,22 @@ void showCanvas(const xmas::Canvas& c) {
 }
 
 // --- CHRISTMAS MESSAGES ---
+static_assert(xmas::MESSAGE_COUNT > 1 && xmas::MESSAGE_COUNT <= 32, "messagesShown holds up to 32 messages");
+
+// Picks the next message at random. All of them show once before any repeats
+void nextMessage() {
+  if (messagesShown == 0xFFFFFFFFu >> (32 - xmas::MESSAGE_COUNT)) messagesShown = 0;
+  int previous = messageIndex;
+  do { messageIndex = random(xmas::MESSAGE_COUNT); } while (messageIndex == previous || (messagesShown >> messageIndex & 1));
+  messagesShown |= 1UL << messageIndex;
+  messageStep = 0;
+}
+
 void messagesUpdate() {
   xmas::Canvas c(xmas::WIDE_W);
   bool visible = xmas::drawMessage(c, xmas::MESSAGES[messageIndex], messageStep++);
   showCanvas(c);
-  if (!visible) {
-    messageStep = 0;
-    messageIndex = (messageIndex + 1) % xmas::MESSAGE_COUNT;
-  }
+  if (!visible) nextMessage();
 }
 
 // --- CHRISTMAS ANIMATIONS ---
@@ -396,12 +405,12 @@ void loop() {
   // Button B (Christmas Messages) Edge Detection
   bool stateB = buttonState[1];
   if (stateB && !lastStateB) {
-    // Messages scroll across the 3 matrices, one after another. Press again to skip to the next one
+    // Messages scroll across the 3 matrices, in random order. Press again to skip to the next one
     stopCarol();
     pendingVibrations = 2;
     buzzer.tone(BEEP_B_HZ, BEEP_MS);
-    messageIndex = matrix2_mode == 3 ? (messageIndex + 1) % xmas::MESSAGE_COUNT : 0;
-    messageStep = 0;
+    randomSeed(micros());
+    nextMessage();
     matrix2_mode = 3;
     matrix_1.clear();
     matrix_2.clear();

@@ -1,13 +1,51 @@
 /**
  * Christmas messages for Button B, scrolling across the 3 matrices.
  *
- * Write them in plain Spanish: ñ, accents, ¡! and ¿? all work, in upper or lower case.
- * Each message is followed by a little picture, any of the 12x8 tiles of christmas_animations.h.
+ * Write them as plain text: ñ, accents, ë, ¡! and ¿? all work, in upper or lower case.
+ * Chinese needs a drawing for each character, see CHINESE below.
+ * Each message is followed by a little picture: any of the 12x8 tiles of
+ * christmas_animations.h, or the heart and the fish below.
+ * They play in random order, all of them once before any repeats.
  */
 #pragma once
 #include "christmas_animations.h"
 
 namespace xmas {
+
+// A beating heart
+inline void heart(Canvas& c, int t, uint32_t) {
+  c.blit(t / 4 % 2 ?
+    "............\n"
+    "...##.##....\n"
+    "..#######...\n"
+    "..#######...\n"
+    "...#####....\n"
+    "....###.....\n"
+    ".....#......\n" :
+    "..###.###...\n"
+    ".#########..\n"
+    ".#########..\n"
+    ".#########..\n"
+    "..#######...\n"
+    "...#####....\n"
+    "....###.....\n"
+    ".....#......\n", 0, 0);
+}
+
+// One of the fish in the river, drinking and drinking
+inline void fish(Canvas& c, int t, uint32_t) {
+  c.blit(
+    "............\n"
+    "#...####....\n"
+    "##.######...\n"
+    "#######o##..\n"
+    "##########..\n"
+    "##.######...\n"
+    "#...####....\n"
+    "............\n", 0, 0);
+  if (t / 4 % 2) c.rect(8, 4, 2, 1, false);   // opens its mouth
+  c.set(11, 3 - t / 3 % 4);                   // bubbles
+}
 
 struct Message {
   const char* text;
@@ -20,6 +58,13 @@ const Message MESSAGES[] = {
   { "Deja algo de turrón", gift },
   { "Próspero año nuevo", star },
   { "Tuki Tuki Tuki Tuki", bell },
+  { "Bienvenida Lola", heart },
+  { "Hay tiempo para comer", gingerbread },
+  { "Beben y beben y vuelven a beber", fish },
+  { "Buon natale a tutti", santaFace },
+  { "Joyeux noël", snowman },
+  { "圣诞快乐", candles },
+  { "Hala Madrid", ball },
 };
 constexpr int MESSAGE_COUNT = sizeof(MESSAGES) / sizeof(MESSAGES[0]);
 constexpr int PICTURE_GAP = 4;   // columns between the text and its picture
@@ -28,6 +73,7 @@ constexpr int PICTURE_GAP = 4;   // columns between the text and its picture
 // One byte per column, bit 0 = top row.
 const uint8_t GLYPH_A_ACUTE[5] = { 0xF0, 0x28, 0x2A, 0x29, 0xF0 };   // Á
 const uint8_t GLYPH_E_ACUTE[5] = { 0xF8, 0xA8, 0xAA, 0xA9, 0x88 };   // É
+const uint8_t GLYPH_E_DIAER[5] = { 0xF8, 0xA9, 0xA8, 0xA9, 0x88 };   // Ë
 const uint8_t GLYPH_I_ACUTE[5] = { 0x00, 0x88, 0xFA, 0x89, 0x00 };   // Í
 const uint8_t GLYPH_O_ACUTE[5] = { 0x70, 0x88, 0x8A, 0x89, 0x70 };   // Ó
 const uint8_t GLYPH_U_ACUTE[5] = { 0x78, 0x80, 0x82, 0x81, 0x78 };   // Ú
@@ -48,6 +94,7 @@ inline const uint8_t* specialGlyph(const char*& p, char& plain) {
     switch ((uint8_t)*p++ | 0x20) {
       case 0xA1: return GLYPH_A_ACUTE;
       case 0xA9: return GLYPH_E_ACUTE;
+      case 0xAB: return GLYPH_E_DIAER;
       case 0xAD: return GLYPH_I_ACUTE;
       case 0xB3: return GLYPH_O_ACUTE;
       case 0xBA: return GLYPH_U_ACUTE;
@@ -72,9 +119,67 @@ inline const uint8_t* specialGlyph(const char*& p, char& plain) {
   return nullptr;
 }
 
+// Chinese characters, simplified to 8 rows
+struct ChineseGlyph {
+  const char* character;
+  const char* art;
+};
+const ChineseGlyph CHINESE[] = {
+  { "圣",
+    ".#######.\n"
+    "..#...#..\n"
+    "...#.#...\n"
+    "..##.##..\n"
+    "##..#..##\n"
+    "..#####..\n"
+    "....#....\n"
+    "#########\n" },
+  { "诞",
+    ".#..###...##\n"
+    "......#.##..\n"
+    "##...#....#.\n"
+    ".#..###.#.##\n"
+    ".#....#.#.#.\n"
+    ".#..#.#.####\n"
+    ".##..#......\n"
+    ".#..#.######\n" },
+  { "快",
+    ".#....#...\n"
+    ".#..#####.\n"
+    "###...#.#.\n"
+    "##....#.#.\n"
+    ".#.#######\n"
+    ".#....#...\n"
+    ".#...#.#..\n"
+    ".#.##...##\n" },
+  { "乐",
+    ".....###.\n"
+    ".####....\n"
+    ".#.......\n"
+    ".#..#....\n"
+    ".########\n"
+    "....#....\n"
+    "..#.#.#..\n"
+    ".#.##..#.\n" },
+};
+
+// The drawing of the Chinese character at p, moving p past it; nullptr if there is none
+inline const char* chineseArt(const char*& p) {
+  for (const ChineseGlyph& g : CHINESE) {
+    size_t bytes = strlen(g.character);
+    if (!strncmp(p, g.character, bytes)) { p += bytes; return g.art; }
+  }
+  return nullptr;
+}
+
 // Draws the text with its first column at x, and returns the column after it
 inline int drawText(Canvas& c, const char* text, int x) {
   while (*text) {
+    if (const char* art = chineseArt(text)) {
+      c.blit(art, x, 0);
+      x += strchr(art, '\n') - art + 2;
+      continue;
+    }
     char plain;
     const uint8_t* glyph = specialGlyph(text, plain);
     if (!glyph && plain == ' ') { x += 4; continue; }
