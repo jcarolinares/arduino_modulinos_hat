@@ -47,17 +47,17 @@ inline void fish(Canvas& c, int t, uint32_t) {
   c.set(11, 3 - t / 3 % 4);                   // bubbles
 }
 
-// A pram, bouncing as it rolls
+// A pram, rocking back and forth
 inline void pram(Canvas& c, int t, uint32_t) {
   c.blit(
-    "..####......\n"
-    ".######.....\n"
-    "#######...##\n"
-    "#######..#..\n"
-    "##########..\n"
-    ".########...\n", 0, t / 4 % 2);
-  c.rect(2, 6, 2, 2);   // wheels
-  c.rect(6, 6, 2, 2);
+    ".###.....##.\n"
+    "####....#...\n"
+    "####....#...\n"
+    "#########...\n"
+    "#########...\n"
+    ".#######....\n"
+    "..#...#.....\n"
+    ".###.###....\n", t / 5 % 2, 0);
 }
 
 // A rocket goes up and bursts
