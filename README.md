@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="images/modulino_hat.webp" alt="Cartoon figure wearing the Arduino Modulino Hat" width="400">
+  <img src="images/modulino_hat_christmas.webp" alt="Cartoon figure wearing the red Arduino Modulino Hat next to a Christmas tree in the snow" width="500">
 </p>
 
 # Arduino Modulino Hat: Red Christmas Hat 🎄
