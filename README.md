@@ -60,7 +60,7 @@ Between one message and the next, the hat waits a random time from 10 seconds to
 - **Hala Madrid** (a tree ball)
 - **Bebé a bordo** (a pram)
 - **Feliz 2027** (fireworks)
-- **Aupa Deportivo Guadalajara** (a tree ball)
+- **Aupa Deportivo Guadalajara** (a football)
 
 ### C: Christmas animations
 

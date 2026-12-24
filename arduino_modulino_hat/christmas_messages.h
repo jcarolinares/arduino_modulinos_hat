@@ -74,6 +74,51 @@ inline void fireworks(Canvas& c, int t, uint32_t seed) {
   }
 }
 
+// A football rolling back and forth: the same drawing, turned a quarter at a time
+const char FOOTBALL_0[] =
+  "..####..\n"
+  ".#.##.#.\n"
+  "#..##..#\n"
+  "########\n"
+  "#.####.#\n"
+  "#.#..#.#\n"
+  ".##..##.\n"
+  "..####..\n";
+const char FOOTBALL_1[] =
+  "..####..\n"
+  ".#..#.#.\n"
+  "#####..#\n"
+  "#..#####\n"
+  "#..#####\n"
+  "#####..#\n"
+  ".#..#.#.\n"
+  "..####..\n";
+const char FOOTBALL_2[] =
+  "..####..\n"
+  ".##..##.\n"
+  "#.#..#.#\n"
+  "#.####.#\n"
+  "########\n"
+  "#..##..#\n"
+  ".#.##.#.\n"
+  "..####..\n";
+const char FOOTBALL_3[] =
+  "..####..\n"
+  ".#.#..#.\n"
+  "#..#####\n"
+  "#####..#\n"
+  "#####..#\n"
+  "#..#####\n"
+  ".#.#..#.\n"
+  "..####..\n";
+
+inline void football(Canvas& c, int t, uint32_t) {
+  static const char* const POSES[4] = { FOOTBALL_0, FOOTBALL_1, FOOTBALL_2, FOOTBALL_3 };
+  int k = t / 3 % 8;
+  int x = k < 4 ? k : 8 - k;
+  c.blit(POSES[x % 4], x, 0);
+}
+
 struct Message {
   const char* text;
   DrawFn picture;
@@ -94,7 +139,7 @@ const Message MESSAGES[] = {
   { "Hala Madrid", ball },
   { "Bebé a bordo", pram },
   { "Feliz 2027", fireworks },
-  { "Aupa Deportivo Guadalajara", ball },
+  { "Aupa Deportivo Guadalajara", football },
 };
 constexpr int MESSAGE_COUNT = sizeof(MESSAGES) / sizeof(MESSAGES[0]);
 constexpr int PICTURE_GAP = 4;   // columns between the text and its picture
